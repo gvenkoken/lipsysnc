@@ -1,5 +1,6 @@
-export const EYE_LABELS = ['Düz bakış', 'Hafif kapanma', 'Yarım kapalı', 'Kapalı', 'Sağa bakış', 'Sola bakış', 'Yukarı bakış'] as const;
-export const EYE_TIMING = { blinkMin: 7000, blinkMax: 11000, blinkDuration: 260, gazeMin: 16000, gazeMax: 24000 } as const;
+export const EYE_LABELS = ['Düz bakış', 'Hafif kapanma', 'Yarım kapalı', 'Kapalı', 'Sağa bakış', 'Sola bakış', 'Yukarı bakış', 'Hafif sağa', 'Hafif sola', 'Hafif aşağı'] as const;
+// İnsan 3–5 saniyede bir göz kırpar; bakış da birkaç saniyede bir küçük sıçramalar yapar.
+export const EYE_TIMING = { blinkMin: 2600, blinkMax: 5200, blinkDuration: 260, gazeMin: 16000, gazeMax: 24000, microMin: 2200, microMax: 5200 } as const;
 
 export class EyeMotion {
   private random: () => number;
@@ -11,6 +12,9 @@ export class EyeMotion {
   private gazeUntil = 0;
   private gazeFrame = 1;
   private lastGazeStart = -Infinity;
+  private nextMicro = 0;
+  private microUntil = 0;
+  private microFrame = 1;
   private previousMode = '';
   private thinkingSince: number | undefined;
   private thoughtUsed = false;
@@ -21,6 +25,7 @@ export class EyeMotion {
     this.nextGaze = now + EYE_TIMING.gazeMin + this.random() * (EYE_TIMING.gazeMax - EYE_TIMING.gazeMin);
     this.gazeUntil = 0; this.gazeFrame = 1; this.previousMode = ''; this.thinkingSince = undefined; this.thoughtUsed = false;
     this.lastGazeStart = -Infinity;
+    this.nextMicro = now + EYE_TIMING.microMin + this.random() * (EYE_TIMING.microMax - EYE_TIMING.microMin); this.microUntil = 0; this.microFrame = 1;
   }
   sample(now: number, mode: string, enabled = true) {
     if (!enabled) { this.suspended = true; return 1; }
@@ -40,6 +45,7 @@ export class EyeMotion {
       if (elapsed < EYE_TIMING.blinkDuration) return this.gazeUntil > now ? this.gazeFrame : 1;
       this.blinkStarted = undefined;
       this.nextBlink = now + EYE_TIMING.blinkMin + this.random() * (EYE_TIMING.blinkMax - EYE_TIMING.blinkMin);
+      this.microUntil = 0;                                        // kırpmadan sonra bakış merkeze döner
     }
     if (this.gazeUntil && now >= this.gazeUntil) { this.gazeUntil = 0; this.gazeFrame = 1; }
     const thoughtDue = this.thinkingSince !== undefined && now - this.thinkingSince >= 900 && !this.thoughtUsed && now - this.lastGazeStart >= EYE_TIMING.gazeMin;
@@ -49,6 +55,14 @@ export class EyeMotion {
       this.lastGazeStart = now; this.thoughtUsed = true;
       this.nextGaze = now + EYE_TIMING.gazeMin + this.random() * (EYE_TIMING.gazeMax - EYE_TIMING.gazeMin);
     }
-    return this.gazeFrame;
+    if (this.gazeFrame !== 1) return this.gazeFrame;
+    // Küçük bakış sıçramaları: göz hiçbir zaman uzun süre tam aynı noktada durmaz
+    if (this.microUntil && now >= this.microUntil) this.microUntil = 0;
+    if (!this.microUntil && now >= this.nextMicro) {
+      this.microFrame = 8 + Math.min(2, Math.floor(this.random() * 3));
+      this.microUntil = now + 350 + this.random() * 600;
+      this.nextMicro = now + EYE_TIMING.microMin + this.random() * (EYE_TIMING.microMax - EYE_TIMING.microMin);
+    }
+    return this.microUntil ? this.microFrame : 1;
   }
 }

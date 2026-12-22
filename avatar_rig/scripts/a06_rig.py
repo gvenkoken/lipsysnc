@@ -1,7 +1,12 @@
-"""ADIM 6 – Katmanlardan uygulama rig'i: 12 ağız karesi + 7 göz karesi (web/public/mouth-rig, web/public/eye-rig).
+"""ADIM 6 – Katmanlardan uygulama rig'i (web/public/mouth-rig, web/public/eye-rig).
 
-Uygulamanın beklediği düzen korunur: 1122×1117 tuval, siyah zemin, her anda tek ağız ve tek göz katmanı;
-katmanlar ortak, kenarı yumuşak bir maskeyle kırpılır ve maske dışında referansla birebir aynıdır.
+Tuval 1122×1117, zemin siyah. Baş ve gövde ayrı katmandır; uygulama başı boyun ekseninde hafifçe oynatır:
+  body  : gövde + boyun (opak, siyah zemin üzerinde)
+  head  : baş (ten, yüz, saç) – ağız ve göz maskelerinin altı boşaltılmış, saydam zeminli
+  mouth : 12 açıklık × 3 şekil (nötr, yuvarlak o/u, yayvan e/i) ağız katmanı
+  eyes  : 7 göz katmanı
+Ağız ve göz katmanları ortak, kenarı yumuşak maskeyle kırpılır; maske dışında başla birebir aynıdır.
+Uygulama başı şöyle kurar: head + ağız katmanı + göz katmanı ("lighter" toplamı), sonra gövdenin üstüne çizer.
 
 Ağız : alt dudak ve çene aşağı, üst dudak hafif yukarı kaydırılır; açılan araya ağız içi ve dişler çizilir.
 Göz  : kırpma için üst kapak (kirpik bandıyla) iner, kapak yüzeyi ten dolgusundan gelir; bakış için iris kaydırılır.
@@ -43,8 +48,52 @@ def compose(layers=L, hide=()):
     return comp
 
 
-REF = np.round(compose())                                              # nötr kare (8 bit değerler)
-PLATE = compose(hide=("eyewhite_R", "iris_R", "eyewhite_L", "iris_L", "lashes_R", "lashes_L"))   # gözler yerine ten
+def group_alpha(names):
+    keep = np.ones((H, W), np.float32)
+    for n in names:
+        a = L[n][..., 3] / 255
+        keep *= 1 - (a * L[CLIP[n]][..., 3] / 255 if n in CLIP else a)
+    return 1 - keep
+
+
+HEAD = [n for n in ORDER if n != "body"]
+FULL = np.round(compose())                                             # baş + gövde, nötr kare (yalnızca önizleme/denetim)
+BODY = np.round(compose(hide=HEAD))                                    # gövde, siyah zemin üzerinde
+# Baş grubu siyah üzerine birleştirilir: renkler alfa ile çarpılmış (premultiplied) olur
+REF = np.round(compose(hide=("body",)))                                # nötr baş (8 bit değerler)
+HEAD_A = group_alpha(HEAD)
+# --- Baş hareketi için ek yeri ---
+# 1) Baş, çene altında boyna doğru yumuşak bir bantla uzatılır (renk aynı olduğundan durağan kare değişmez);
+#    baş eğildiğinde çene kenarı keskin bir çizgi yerine boyunla kaynaşır.
+# 2) Gövdenin başın arkasında kalan boyun dolgusu kenarlardan içeri çekilir; baş yana kaydığında
+#    yanağın arkasından ten rengi bir şerit görünmez, siyah zemin görünür.
+_body_a = L["body"][..., 3] / 255
+_head_in = (HEAD_A > 0.5).astype(np.uint8)
+_d_out = cv2.distanceTransform(1 - _head_in, cv2.DIST_L2, 5)
+_d_in = cv2.distanceTransform(_head_in, cv2.DIST_L2, 5)
+_b, _g, _r = FULL[..., 0], FULL[..., 1], FULL[..., 2]
+_skin = cv2.GaussianBlur(((_r > 110) & (_r > _g + 12) & (_g > _b)).astype(np.float32), (0, 0), 2.0)
+_ext = (1 - smoothstep(_d_out, 2, 16)) * _body_a * smoothstep(_skin, 0.6, 0.95) * (yy > man["anchors"]["chin"][1] - 110)
+_ext = _ext * (1 - HEAD_A)
+REF = np.round(REF + FULL * _ext[..., None])
+HEAD_A = HEAD_A + _ext
+_er = cv2.GaussianBlur(cv2.erode(_body_a.astype(np.float32), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (49, 49))), (0, 0), 5.0)
+# Boynun çeneyle birleştiği noktanın çevresinde dolgu tam kalır (boyun çizgisi kopmasın), yukarı doğru içeri çekilir
+_touch = (cv2.dilate(_head_in, np.ones((5, 5), np.uint8)) > 0) & (_head_in == 0) & (_body_a > 0.9) & (_skin > 0.9)
+_cx = man["anchors"]["chin"][0]
+_rise = np.zeros((H, W), np.float32)
+for _side in (xx < _cx, xx >= _cx):
+    _yj = yy[_touch & _side].min()
+    _rise = np.where(_side, smoothstep(_yj - yy, 8, 40), _rise)
+_bf = 1 - smoothstep(_d_in, 0, 4) * _rise * (1 - np.minimum(1, _er))
+_bf = _bf * smoothstep(xx, 0, 36) * smoothstep(W - 1 - xx, 0, 36)       # omuzlar tuval kenarında yumuşakça biter (zemin artık siyah değil)
+BODY = BODY * _bf[..., None]                                           # alfa ile çarpılmış renk
+BODY_A = _body_a * _bf
+# Başın arkasında kalan dolgunun kenarı yumuşatılır: baş kayınca pürüzlü bir kenar değil, yumuşak bir geçiş görünür
+_hid = smoothstep(_d_in, 0, 3)
+BODY = np.round(BODY + (cv2.GaussianBlur(BODY, (0, 0), 3.0) - BODY) * _hid[..., None])
+BODY_A = BODY_A + (cv2.GaussianBlur(BODY_A, (0, 0), 3.0) - BODY_A) * _hid
+PLATE = compose(hide=("body", "eyewhite_R", "iris_R", "eyewhite_L", "iris_L", "lashes_R", "lashes_L"))   # gözler yerine ten
 
 # ====================================================================================================
 # AĞIZ
@@ -67,9 +116,39 @@ TONGUE = np.array([74.0, 66.0, 132.0])
 TOOTH_EDGES = (0, 27, -27, 48, -48, 66, -66)
 
 
-def mouth_frame(gap):
+SHAPES = {"neutral": (0, 0.0, 1.0), "round": (100, 0.15, 1.08), "wide": (200, -0.09, 0.92)}   # ad: (kimlik ofseti, yatay daralma, aralık çarpanı)
+shape_win = 1 - smoothstep(m_rho, 0.30, 0.85)
+
+
+def reshape(img, k):
+    """Ağzı yatayda daraltır (k>0: yuvarlak) ya da genişletir (k<0: yayvan); etki maske kenarından önce biter."""
+    if k == 0:
+        return img
+    return cv2.remap(img, (M_CX + (xx - M_CX) * (1 + k * shape_win)).astype(np.float32), yy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
+def mouth_frame(gap, k=0.0):
+    """Baş karesi döner: (alfa ile çarpılmış renk, alfa)."""
+    rgb, alpha = mouth_open(gap)
+    rgb, alpha = np.clip(reshape(rgb, k), 0, 255), np.clip(reshape(alpha, k), 0, 1)
+    keep = (mouth_alpha < 1) & (mouth_win <= 0) & (shape_win <= 0)     # maske dışı ve kenar bandı birebir referans
+    return np.where(keep[..., None], REF, rgb), np.where(keep, HEAD_A, alpha)
+
+
+def smile_frame(lift=3.2, k=-0.05):
+    """Kapalı ağız, köşeler hafif yukarı ve dışa: dinlerken yumuşak ifade."""
+    corner = np.exp(-0.5 * ((np.abs(xx - mcx) - mhw) / 34) ** 2) * np.exp(-0.5 * ((yy - line[np.clip(xx.astype(int), 0, W - 1)]) / 30) ** 2)
+    map_y = (yy + lift * corner * mouth_win).astype(np.float32)
+    rgb = np.clip(cv2.remap(REF, xx, map_y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE), 0, 255)
+    alpha = np.clip(cv2.remap(HEAD_A, xx, map_y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE), 0, 1)
+    rgb, alpha = np.clip(reshape(rgb, k), 0, 255), np.clip(reshape(alpha, k), 0, 1)
+    keep = (mouth_alpha < 1) & (mouth_win <= 0) & (shape_win <= 0)
+    return np.where(keep[..., None], REF, rgb), np.where(keep, HEAD_A, alpha)
+
+
+def mouth_open(gap):
     if gap <= 0.01:
-        return REF.copy()
+        return REF.copy(), HEAD_A.copy()
     dl, ul, jaw = 0.86 * gap, 0.14 * gap, 0.38 * gap
     x0, y0, x1, y1 = MOUTH_BOX
     map_y = yy.copy()
@@ -94,6 +173,7 @@ def mouth_frame(gap):
         y_up[x], y_lo[x] = yu, yl
     warped = cv2.remap(REF, xx, map_y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     warped = np.clip(warped, 0, 255)
+    alpha = np.clip(cv2.remap(HEAD_A, xx, map_y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE), 0, 1)   # çene kenarı da iner
 
     # --- ağız içi ---
     g = (y_lo - y_up)[None, :]
@@ -122,9 +202,7 @@ def mouth_frame(gap):
         shade = side * sep * (0.7 + 0.3 * smoothstep(np.nan_to_num(yy - yu), 0, 4.5))
         interior = over(np.broadcast_to(TOOTH, interior.shape) * shade[..., None], a_up, interior)
     interior = cv2.GaussianBlur(np.nan_to_num(interior), (0, 0), 0.7)
-    out = over(interior, inside, warped)
-    # maske dışı ve kenar bandı birebir referans
-    return np.where((mouth_alpha < 1)[..., None] & (mouth_win <= 0)[..., None], REF, out)
+    return over(interior, inside, warped), np.maximum(alpha, inside)
 
 
 # ====================================================================================================
@@ -191,7 +269,7 @@ def eyes_gaze(dx, dy):
     layers = dict(L)
     for s in "RL":
         layers[f"iris_{s}"] = translate(L[f"iris_{s}"], dx, dy)
-    return compose(layers)
+    return compose(layers, hide=("body",))
 
 
 eye_win = (1 - smoothstep(e_rho, 0.70, 0.86))[..., None]               # değişiklik maske kenarından önce sıfırlanır
@@ -199,7 +277,32 @@ inside_mask = lambda frame: REF + (frame - REF) * eye_win
 EYE_FRAMES = [("Düz bakış", lambda: REF.copy()), ("Hafif kapanma", lambda: inside_mask(eyes_closed(0.34))),
               ("Yarım kapalı", lambda: inside_mask(eyes_closed(0.68))), ("Kapalı", lambda: inside_mask(eyes_closed(1.0))),
               ("Sağa bakış", lambda: inside_mask(eyes_gaze(6.5, 0.3))), ("Sola bakış", lambda: inside_mask(eyes_gaze(-6.5, 0.3))),
-              ("Yukarı bakış", lambda: inside_mask(eyes_gaze(0, -3.6)))]
+              ("Yukarı bakış", lambda: inside_mask(eyes_gaze(0, -3.6))),
+              ("Hafif sağa", lambda: inside_mask(eyes_gaze(2.6, 0.1))), ("Hafif sola", lambda: inside_mask(eyes_gaze(-2.6, 0.1))),
+              ("Hafif aşağı", lambda: inside_mask(eyes_gaze(0, 1.7)))]
+
+# ====================================================================================================
+# KAŞ: kaş katmanları yukarı kaydırılır, altından ten dolgusu görünür. Maske göz maskesine değmez.
+# ====================================================================================================
+_brow = np.maximum(L["brow_R"][..., 3], L["brow_L"][..., 3]) / 255
+_brow_zone = cv2.GaussianBlur(cv2.dilate((_brow > 0.05).astype(np.float32), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (41, 41))), (0, 0), 6.0)
+_clear = smoothstep(e_rho, 1.0, 1.22)                                  # göz maskesinin dışı
+brow_alpha = smoothstep(_brow_zone, 0.25, 0.75) * _clear
+brow_alpha[brow_alpha < 1 / 255] = 0
+brow_win = (smoothstep(_brow_zone, 0.55, 0.95) * smoothstep(e_rho, 1.08, 1.3))[..., None]
+_ys, _xs = np.nonzero(brow_alpha > 0)
+BROW_BOX = [int(_xs.min()) - 1, int(_ys.min()) - 1, int(_xs.max()) + 2, int(_ys.max()) + 2]
+BROW_RAISE = 4.5
+
+
+def brows_raised(d):
+    layers = dict(L)
+    for s in "RL":
+        layers[f"brow_{s}"] = translate(L[f"brow_{s}"], 0, -d)
+    return REF + (compose(layers, hide=("body",)) - REF) * brow_win
+
+
+print("kaşın göz maskesi çevresinde kalan (kaydırılamayan) payı: %.1f%%" % (100 * (_brow * (1 - smoothstep(e_rho, 1.08, 1.3))).sum() / _brow.sum()))
 
 # ====================================================================================================
 # Tuvale yerleştirme, kırpma, yazma
@@ -216,85 +319,126 @@ def box_to_canvas(b):
     return x0 + OX, y0 + OY, x1 + OX, y1 + OY
 
 
-ref_c = u8(to_canvas(REF))
-m_alpha_c = u8(to_canvas(mouth_alpha) * 255)
-e_alpha_c = u8(to_canvas(eye_alpha) * 255)
-assert not (m_alpha_c.astype(bool) & e_alpha_c.astype(bool)).any(), "ağız ve göz maskeleri kesişiyor"
+def save_webp(path, img, quality=101):                                  # 101: kayıpsız
+    ok, buf = cv2.imencode(".webp", img, [cv2.IMWRITE_WEBP_QUALITY, quality])
+    assert ok
+    buf.tofile(str(path))
 
 
-def write_rig(folder, prefix, box, alpha_c, frames):
-    """frames: [(id, tam tuval kare)] -> kırpılmış katmanlar + rapor."""
+def straight(pre, alpha):
+    """Alfa ile çarpılmış renk + alfa (0…1) -> 8 bit düz renkli RGBA."""
+    a = np.clip(alpha, 0, 1)
+    rgb = np.where(a[..., None] > 1e-4, pre / np.maximum(a, 1e-4)[..., None], 0)
+    return np.dstack([u8(rgb), u8(a * 255)])
+
+
+ref_c, head_a_c = to_canvas(REF), to_canvas(HEAD_A)
+m_alpha_c, e_alpha_c = to_canvas(mouth_alpha), to_canvas(eye_alpha)
+assert not ((m_alpha_c > 0) & (e_alpha_c > 0)).any(), "ağız ve göz maskeleri kesişiyor"
+
+
+def write_rig(folder, prefix, box, mask_c, frames, quality=101):
+    """frames: [(id, renk, alfa)] kaynak koordinatlarında -> maskeyle kırpılmış katmanlar + rapor."""
     x0, y0, x1, y1 = box_to_canvas(box)
-    a = alpha_c[y0:y1, x0:x1]
-    assert alpha_c.sum() == a.sum(), "maske kırpma kutusuna sığmıyor"
-    digest = hashlib.sha256(a.tobytes()).hexdigest()
+    m = mask_c[y0:y1, x0:x1]
+    assert (mask_c > 0).sum() == (m > 0).sum(), "maske kırpma kutusuna sığmıyor"
     report = []
-    for fid, frame in frames:
-        f8 = u8(to_canvas(frame))
-        diff = (f8 != ref_c).any(-1)
-        outside = int((diff & (alpha_c == 0)).sum())
+    for fid, rgb, alpha in frames:
+        rgb_c, a_c = to_canvas(rgb), to_canvas(alpha)
+        diff = (np.abs(rgb_c - ref_c).max(-1) > 0.5) | (np.abs(a_c - head_a_c) > 0.002)
+        outside = int((diff & (mask_c == 0)).sum())
         assert outside == 0, f"{prefix}-{fid:02d}: maske dışında {outside} piksel değişti"
-        fname = f"{prefix}-{fid:02d}.png"
-        save_png(folder / fname, np.dstack([f8[y0:y1, x0:x1], a]))
-        report.append(dict(id=fid, file=fname, width=x1 - x0, height=y1 - y0, alphaHash=digest, changed=int(diff.sum())))
-    mask = np.dstack([np.full(a.shape + (3,), 255, np.uint8), a])
-    return dict(x=x0, y=y0, width=x1 - x0, height=y1 - y0), mask, report
+        fname = f"{prefix}-{fid:02d}.webp"
+        save_webp(folder / fname, straight(rgb_c[y0:y1, x0:x1] * m[..., None], a_c[y0:y1, x0:x1] * m), quality)
+        report.append(dict(id=fid, file=fname, width=x1 - x0, height=y1 - y0, changed=int(diff.sum())))
+    return dict(x=x0, y=y0, width=x1 - x0, height=y1 - y0), report
 
 
 mouth_dir, eye_dir = WEB / "mouth-rig", WEB / "eye-rig"
 for d in (mouth_dir, eye_dir):
-    for old in d.glob("*.png"):
+    for old in list(d.glob("*.png")) + list(d.glob("*.webp")):
         old.unlink()
 
-mouth_frames = [(fid, mouth_frame(G_MAX * (POS[fid] / 4) ** 1.12)) for fid in range(1, 13)]
-eye_frames = [(i + 1, fn()) for i, (_, fn) in enumerate(EYE_FRAMES)]
+OPENING = [1, 6, 7, 2, 8, 3, 9, 10, 4, 11, 12, 5]
+mouth_frames, shape_of = [], {}
+for name, (offset, k, gain) in SHAPES.items():
+    for fid in OPENING:
+        if offset and fid == 1:
+            continue                                                    # kapalı ağzın tek şekli var
+        mouth_frames.append((fid + offset, *mouth_frame(gain * G_MAX * (POS[fid] / 4) ** 1.12, k)))
+        shape_of[fid + offset] = name
+        if name == "neutral" and fid == 1:
+            mouth_frames.append((301, *smile_frame())); shape_of[301] = "smile"
+eye_frames = [(i + 1, fn(), HEAD_A) for i, (_, fn) in enumerate(EYE_FRAMES)]
+brow_frames = [(1, REF.copy(), HEAD_A), (2, brows_raised(BROW_RAISE), HEAD_A)]
+b_alpha_c = to_canvas(brow_alpha)
+assert not ((b_alpha_c > 0) & ((e_alpha_c > 0) | (m_alpha_c > 0))).any(), "kaş maskesi göz/ağız maskesiyle kesişiyor"
 
-m_crop, m_mask, m_rep = write_rig(mouth_dir, "mouth", MOUTH_BOX, m_alpha_c, mouth_frames)
-e_crop, e_mask, e_rep = write_rig(eye_dir, "eyes", EYE_BOX, e_alpha_c, eye_frames)
+m_crop, m_rep = write_rig(mouth_dir, "mouth", MOUTH_BOX, m_alpha_c, mouth_frames)
+e_crop, e_rep = write_rig(eye_dir, "eyes", EYE_BOX, e_alpha_c, eye_frames)
+b_crop, b_rep = write_rig(eye_dir, "brows", BROW_BOX, b_alpha_c, brow_frames)
 
-# Taban: tam opak maskenin altı boşaltılır (yarı saydam kenarın altında el değmemiş ten kalır)
-base = np.dstack([ref_c, np.full((CAN_H, CAN_W), 255, np.uint8)])
-mouth_base = base.copy(); mouth_base[m_alpha_c == 255, 3] = 0
-both_base = mouth_base.copy(); both_base[e_alpha_c == 255, 3] = 0
-save_png(mouth_dir / "reference.png", base)
-save_png(mouth_dir / "base.png", mouth_base)
-save_png(mouth_dir / "mouth-mask.png", m_mask)
-save_png(eye_dir / "base.png", both_base)
-save_png(eye_dir / "eye-mask.png", e_mask)
+# Baş tabanı: maskelerin altı maske oranında boşaltılır; katman "lighter" ile eklenince toplam tam olarak kareyi verir
+keep_c = (1 - m_alpha_c) * (1 - e_alpha_c) * (1 - b_alpha_c)
+save_webp(mouth_dir / "head.webp", straight(ref_c * keep_c[..., None], head_a_c * keep_c))
+save_webp(mouth_dir / "body.webp", straight(to_canvas(BODY), to_canvas(BODY_A)))
+save_png(mouth_dir / "reference.png", np.dstack([u8(to_canvas(FULL)), np.full((CAN_H, CAN_W), 255, np.uint8)]))
+pivot = [round(man["anchors"]["head_pivot"][0] + OX, 2), round(man["anchors"]["head_pivot"][1] + OY, 2)]
 
-save_json(dict(version=3, canvas=dict(width=CAN_W, height=CAN_H), crop=m_crop, base="base.png", reference="reference.png",
-               mask="mouth-mask.png", mainFrames=[1, 2, 3, 4, 5], openingOrder=[1, 6, 7, 2, 8, 3, 9, 10, 4, 11, 12, 5],
+save_json(dict(version=5, canvas=dict(width=CAN_W, height=CAN_H), crop=m_crop, body="body.webp", head="head.webp", reference="reference.png",
+               pivot=dict(x=pivot[0], y=pivot[1]), mainFrames=[1, 2, 3, 4, 5], openingOrder=OPENING,
+               shapes={n: v[0] for n, v in SHAPES.items()},
                source="inputs/portrait.png (avatar_rig/scripts/a06_rig.py)",
-               frames=[dict(id=r["id"], file=r["file"], width=r["width"], height=r["height"], sourceOutsideCropChangedPixels=0,
-                            outsideCropChangedPixels=0, outsideMaskChangedPixels=0, insideCropChangedPixels=r["changed"],
-                            alphaHash=r["alphaHash"]) for r in m_rep]), mouth_dir / "manifest.json")
-save_json(dict(version=2, canvas=dict(width=CAN_W, height=CAN_H), crop=e_crop, base="base.png", mask="eye-mask.png",
+               frames=[dict(id=r["id"], shape=shape_of[r["id"]], file=r["file"], width=r["width"], height=r["height"],
+                            outsideMaskChangedPixels=0, insideChangedPixels=r["changed"]) for r in m_rep]), mouth_dir / "manifest.json")
+save_json(dict(version=4, canvas=dict(width=CAN_W, height=CAN_H), crop=e_crop,
+               brows=dict(crop=b_crop, frames=[dict(id=r["id"], file=r["file"], width=r["width"], height=r["height"]) for r in b_rep], raisePx=BROW_RAISE),
                source="inputs/portrait.png (avatar_rig/scripts/a06_rig.py)",
-               frames=[dict(id=r["id"], file=r["file"], width=r["width"], height=r["height"], alphaHash=r["alphaHash"],
+               frames=[dict(id=r["id"], file=r["file"], width=r["width"], height=r["height"],
                             outsideMaskChangedPixels=0, insideChangedPixels=r["changed"]) for r in e_rep],
-               timing=dict(blinkMinMs=7000, blinkMaxMs=11000, gazeMinMs=16000, gazeMaxMs=24000)), eye_dir / "manifest.json")
-print("ağız kırpma:", m_crop, "| göz kırpma:", e_crop)
-print("ağız karelerinde değişen piksel:", [r["changed"] for r in m_rep])
-print("göz karelerinde değişen piksel:", [r["changed"] for r in e_rep])
+               timing=dict(blinkMinMs=2600, blinkMaxMs=5200, gazeMinMs=3500, gazeMaxMs=8000)), eye_dir / "manifest.json")
+print("ağız kırpma:", m_crop, "| göz kırpma:", e_crop, "| baş ekseni:", pivot)
+size = lambda d: sum(f.stat().st_size for f in d.iterdir()) / 1e6
+print(f"boyut: mouth-rig {size(mouth_dir):.2f} MB ({len(m_rep)} ağız katmanı), eye-rig {size(eye_dir):.2f} MB")
 
 # ====================================================================================================
-# Önizleme: uygulamanın çizdiği gibi (taban + ağız katmanı + göz katmanı)
+# Denetim ve önizleme: uygulamanın çizdiği gibi (gövde, üstüne baş = taban + ağız katmanı + göz katmanı)
 # ====================================================================================================
-def render(mouth_id, eye_id):
-    out = both_base[..., :3].astype(np.float32) * (both_base[..., 3:] / 255)
-    for d, pre, crop, fid in ((mouth_dir, "mouth", m_crop, mouth_id), (eye_dir, "eyes", e_crop, eye_id)):
-        lay = load_png(d / f"{pre}-{fid:02d}.png").astype(np.float32)
+def premult(rgba):
+    a = rgba[..., 3:].astype(np.float32) / 255
+    return np.round(rgba[..., :3].astype(np.float32) * a), a[..., 0]    # tarayıcı tuvali de 8 bit, alfa ile çarpılmış saklar
+
+
+head_p, head_a = premult(load_png(mouth_dir / "head.webp"))
+body_c = premult(load_png(mouth_dir / "body.webp"))[0]                     # siyah zemin üzerinde gövde
+EXACT = {fid: (to_canvas(rgb), to_canvas(a)) for fid, rgb, a in mouth_frames}
+EXACT_EYE = {fid: to_canvas(rgb) for fid, rgb, a in eye_frames}
+
+
+def render_head(mouth_id, eye_id, brow_id=1):
+    p, a = head_p.copy(), head_a.copy()
+    for d, pre, crop, fid in ((mouth_dir, "mouth", m_crop, mouth_id), (eye_dir, "eyes", e_crop, eye_id), (eye_dir, "brows", b_crop, brow_id)):
+        lp, la = premult(load_png(d / f"{pre}-{fid:02d}.webp"))
         x, y, w, h = crop["x"], crop["y"], crop["width"], crop["height"]
-        out[y:y + h, x:x + w] = over(lay[..., :3], lay[..., 3] / 255, out[y:y + h, x:x + w])
-    return u8(out)
+        p[y:y + h, x:x + w] += lp; a[y:y + h, x:x + w] += la
+    return np.clip(p, 0, 255), np.clip(a, 0, 1)
 
 
-worst = 0
-for mid in range(1, 13):
-    for eid in range(1, 8):
-        r_ = render(mid, eid)
-        worst = max(worst, int(((r_ != ref_c).any(-1) & (m_alpha_c == 0) & (e_alpha_c == 0)).sum()))
-print("84 birleşimde maskeler dışında değişen piksel (en fazla):", worst)
+def render(mouth_id, eye_id, brow_id=1):
+    p, a = render_head(mouth_id, eye_id, brow_id)
+    return u8(p + body_c * (1 - a[..., None]))
+
+
+err, err95, out_err = 0.0, 0.0, 0.0
+outside_c = (m_alpha_c == 0) & (e_alpha_c == 0)
+for fid in EXACT:
+    for eid in (1, 4, 5):
+        want = EXACT[fid][0] + (EXACT_EYE[eid] - ref_c) + to_canvas(BODY) * (1 - EXACT[fid][1][..., None])
+        d = np.abs(render(fid, eid).astype(np.float32) - want).max(-1)
+        err, err95 = max(err, float(d[~outside_c].max())), max(err95, float(np.percentile(d[~outside_c], 99)))
+        out_err = max(out_err, float(d[outside_c].max()))
+print(f"uygulama çizimi ile kayıpsız kare farkı ({len(EXACT)}×3 birleşim, 0–255): maskelerde en fazla {err:.0f}, %99'luk {err95:.1f}; maske dışında en fazla {out_err:.0f}")
+print("nötr kare ile özgün birleşim farkı (omuz kenarları hariç, en fazla):", int(np.abs(render(1, 1).astype(np.float32) - to_canvas(FULL))[:, 60:-60].max()))
 
 
 def tag(img, text):
@@ -304,15 +448,35 @@ def tag(img, text):
 
 
 mx0, my0 = int(mcx) + OX - 150, int(line[int(mcx)]) + OY - 60
-order = [1, 6, 7, 2, 8, 3, 9, 10, 4, 11, 12, 5]
-tiles = [tag(render(i, 1)[my0:my0 + 230, mx0:mx0 + 300], f"agiz {i:02d}  p={POS[i]:.2f}") for i in order]
+tiles = [tag(render(i, 1)[my0:my0 + 230, mx0:mx0 + 300], f"agiz {i:02d}  p={POS[i]:.2f}") for i in OPENING]
 save_png(PREVIEW / "rig_mouths.png", np.vstack([np.hstack(tiles[i:i + 4]) for i in (0, 4, 8)]))
+rows = []
+for name, (offset, k, gain) in SHAPES.items():
+    rows.append(np.hstack([tag(render(i + offset, 1)[my0:my0 + 230, mx0:mx0 + 300], f"{name} {i + offset}") for i in (2, 3, 4, 5)]))
+save_png(PREVIEW / "rig_shapes.png", np.vstack(rows))
 ex0, ey0 = e_crop["x"] - 20, e_crop["y"] - 40
 names = ["duz", "hafif kapali", "yarim kapali", "kapali", "saga", "sola", "yukari"]
 tiles = [tag(cv2.resize(render(1, i)[ey0:ey0 + 150, ex0:ex0 + e_crop["width"] + 40], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC),
              f"goz {i:02d} {names[i - 1]}") for i in range(1, 8)]
-tiles.append(np.zeros_like(tiles[0]))
-save_png(PREVIEW / "rig_eyes.png", np.vstack([np.hstack(tiles[i:i + 2]) for i in (0, 2, 4, 6)]))
+names += ["hafif saga", "hafif sola", "hafif asagi"]
+tiles += [tag(cv2.resize(render(1, i)[ey0:ey0 + 150, ex0:ex0 + e_crop["width"] + 40], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC),
+              f"goz {i:02d} {names[i - 1]}") for i in range(8, 11)]
+save_png(PREVIEW / "rig_eyes.png", np.vstack([np.hstack(tiles[i:i + 2]) for i in (0, 2, 4, 6, 8)]))
+fx0, fy0 = b_crop["x"] - 30, b_crop["y"] - 40
+save_png(PREVIEW / "rig_expression.png", np.hstack([tag(render(m, 1, b)[fy0:fy0 + 420, fx0:fx0 + b_crop["width"] + 60], t)
+                                                    for m, b, t in ((1, 1, "notr"), (1, 2, "kas kalkik"), (301, 1, "hafif gulumseme"), (301, 2, "gulumseme + kas"))]))
 faces = [tag(render(m, e)[30:900, 190:930], t) for m, e, t in ((1, 1, "notr"), (3, 1, "agiz 03"), (5, 1, "agiz 05 (en acik)"), (4, 4, "agiz 04 + goz kapali"))]
 save_png(PREVIEW / "rig_faces.png", np.hstack(faces))
-save_png(PREVIEW / "rig_reference.png", ref_c)
+save_png(PREVIEW / "rig_reference.png", u8(to_canvas(FULL)))
+
+
+def posed(mouth_id, eye_id, deg, dx, dy):
+    """Uygulamadaki baş hareketi: baş, boyun ekseni çevresinde döner ve kayar."""
+    p, a = render_head(mouth_id, eye_id)
+    m = cv2.getRotationMatrix2D(tuple(pivot), -deg, 1.0); m[:, 2] += (dx, dy)
+    p, a = cv2.warpAffine(p, m, (CAN_W, CAN_H), flags=cv2.INTER_LINEAR), cv2.warpAffine(a, m, (CAN_W, CAN_H), flags=cv2.INTER_LINEAR)
+    return u8(p + body_c * (1 - a[..., None]))
+
+
+poses = [(1, 1, 0, 0, 0, "duz"), (203, 1, 2.4, 6, 3, "saga egik 2.4 + yayvan"), (105, 5, -2.4, -6, -3, "sola egik 2.4 + yuvarlak"), (5, 4, 0, 0, 9, "one egik + goz kapali")]
+save_png(PREVIEW / "rig_head_motion.png", np.hstack([tag(posed(m, e, r, x, y)[20:900, 180:940], t) for m, e, r, x, y, t in poses]))

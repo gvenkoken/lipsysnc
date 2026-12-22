@@ -182,14 +182,16 @@ Kaynaklar: [Google Cloud başlangıç](https://docs.cloud.google.com/gemini-ente
 
 ## AvatarLab'dan taşınan çalışma
 
-- **1122 × 1117 px** sabit tuval; portre `inputs/portrait.png` dosyasından, siyah zemine oturtulur.
+- **1122 × 1117 px** sabit tuval; portre `inputs/portrait.png` dosyasından gelir. Tuval saydamdır, stüdyo zeminini sahne (CSS) verir.
 - Portre önce katmanlara ayrılır (`avatar_rig/layers/`), ağız ve göz kareleri bu katmanlardan üretilir (`npm run assets`).
-- **5 ana + 7 ara ağız** katmanı: x381/y575, **363 × 300 px** ortak maske (dudaklar ve çene birlikte hareket eder).
-- **7 göz** katmanı: x415/y396, **295 × 69 px**; seyrek kırpma 7–11 saniye, bakış değişimi 16–24 saniye.
-- Her anda tek ağız ve tek göz katmanı çizilir. 84 birleşimin tamamında maskeler dışında sıfır piksel fark doğrulanır.
+- Baş ve gövde ayrı katmandır; baş boyun ekseninde hafifçe oynar ve döner (nefes, salınım, konuşurken vurgu, dinlerken onaylama, söze girmeden kısa nefes).
+- **5 ana + 7 ara ağız** açıklığı, her biri **nötr / yuvarlak (o, u) / yayvan (e, i)** şekliyle, artı dinlerken kullanılan hafif gülümseme: 35 katman, x381/y575, **363 × 300 px** ortak maske. Kareler arasında sıçranmaz; komşu kareler ağırlıklı karıştırılır.
+- **10 göz** katmanı (kırpma, üç büyük ve üç küçük bakış): x415/y396, **295 × 69 px**; kırpma 2,6–5,2 saniyede bir, küçük bakış sıçramaları 2–5 saniyede bir, büyük bakış 16–24 saniyede bir.
+- **Kaş** katmanı (nötr / kalkık): vurguda kısa süre kalkar, düşünürken hafif kalkık durur.
+- Her anda tek ağız ve tek göz katmanı çizilir; üretim sırasında uygulama çizimi kayıpsız kareyle karşılaştırılır (maskelerde en fazla 2/255 fark).
 - Türkçe metin seslendirmesi, kelime sınırları ve tahmini harf süreleriyle eşlenir. Ara kareler harf süresine sığar; sesin arkasında animasyon kuyruğu oluşmaz.
-- Ses kaydı oynatımındaki eşleme Web Audio genlik analizidir; fonem tanıma veya konuşmayı yazıya çevirme değildir.
-- Azaltılmış hareket tercihi otomatik gözleri nötr tutar.
+- Canlı ses ve ses kaydında ağız, sesin frekans içeriğinden sürülür (`web/src/avatar/spectral.ts`): açıklık, yuvarlak/yayvan şekil ve m/b/p kapanışları. Ses, ağız gecikmesini karşılamak için 90 ms geç çalınır. Fonem tanıma veya konuşmayı yazıya çevirme değildir; `node --experimental-strip-types scripts/lipsync-eval.mjs` ile ölçülür.
+- Azaltılmış hareket tercihi gözleri nötr tutar, baş hareketini ve nefesi kapatır.
 
 ## Dosyalar
 
@@ -230,8 +232,11 @@ backend/src/synthesia-agent.ts    OpenAI Realtime + Synthesia avatar ses/video k
 backend/src/gemini.ts             Sunucuda Google Cloud OAuth ve Gemini Live bağlantısı
 web/public/gemini-pcm-worklet.js  Mikrofonu 16kHz PCM'e dönüştüren AudioWorklet
 web/vite.config.ts                /api isteklerini (WebSocket dahil) backend'e aktaran Vite proxy'si
-web/public/mouth-rig/             On iki ağız PNG'si, maske ve manifest
-web/public/eye-rig/               Yedi göz PNG'si ve birleşik base
+web/public/mouth-rig/             Gövde, baş, 35 ağız katmanı (12 açıklık × nötr/yuvarlak/yayvan + gülümseme) ve manifest
+web/public/eye-rig/               On göz katmanı, iki kaş katmanı ve manifest
+web/src/avatar/spectral.ts        Sesin frekans içeriğinden ağız açıklığı ve şekli
+web/src/avatar/head.ts            Baş hareketi ve nefes
+scripts/lipsync-eval.mjs          Ağız sürücüsünü kayıtlı cümlelerle ölçer (API çağrısı yok)
 avatar_rig/scripts/               Portreyi katmanlara ayırma ve ağız/göz karelerini üretme
 web/tests/                        Avatar zamanlaması, mikrofon yaşam döngüsü ve istemci testleri
 scripts/browser-qa.mjs            Arayüz, gerçek medya API'leri ve piksel kontrolü

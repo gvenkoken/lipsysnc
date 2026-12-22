@@ -1,9 +1,14 @@
-import { mouthBetween } from './poses';
+import { MouthQuantizer } from './poses';
+import { MouthDynamics, bands } from './spectral';
 
-// Playback and incoming WebRTC audio use the same twelve mouth poses.
+const OUTPUT_DELAY = 0.09;   // sn: ağız yumuşatması kadar; ses bu kadar geç duyulur, böylece ağız sesten geri kalmaz
+
+// Playback and incoming WebRTC audio share one driver: the mouth follows the spectrum of the sound
+// (openness, round/wide shape, closures), not just its loudness.
 export class AudioLipSync {
   private context?: AudioContext;
   private analyser?: AnalyserNode;
+  private output?: DelayNode;
   private sources = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>();
   private active?: HTMLMediaElement;
   private streamPlayer?: HTMLAudioElement;
@@ -17,8 +22,24 @@ export class AudioLipSync {
 
   async prepare() {
     this.context ??= new AudioContext();
-    if (!this.analyser) { this.analyser = this.context.createAnalyser(); this.analyser.fftSize = 1024; this.analyser.connect(this.context.destination); }
+    if (!this.analyser) {
+      this.analyser = this.context.createAnalyser(); this.analyser.fftSize = 2048; this.analyser.smoothingTimeConstant = 0;
+      this.output = this.context.createDelay(0.2); this.output.delayTime.value = OUTPUT_DELAY; this.output.connect(this.context.destination);
+    }
     await this.context.resume();
+  }
+
+  /** Her çağrıda analizörden o anki ağız karesini ve ses seviyesini okur. */
+  private meter() {
+    const analyser = this.analyser!, rate = this.context!.sampleRate;
+    const spectrum = new Float32Array(analyser.frequencyBinCount), wave = new Float32Array(1024);
+    const dynamics = new MouthDynamics(), quantizer = new MouthQuantizer();
+    return (dtMs: number) => {
+      analyser.getFloatFrequencyData(spectrum); analyser.getFloatTimeDomainData(wave);
+      let power = 0; for (const value of wave) power += value * value;
+      const rms = Math.sqrt(power / wave.length), mouth = dynamics.step(bands(spectrum, rate), rms, dtMs);
+      return { frame: quantizer.frame(mouth.open, mouth.shape), rms };
+    };
   }
 
   async playStream(stream: MediaStream) {
@@ -33,17 +54,14 @@ export class AudioLipSync {
       await Promise.all([this.prepare(), player.play()]);
       if (generation !== this.generation) return;
       const source = this.context!.createMediaStreamSource(stream);
-      source.connect(this.analyser!); this.node = source;
-      const data = new Uint8Array(this.analyser!.fftSize);
-      let envelope = 0, last = -1, speaking = false, lastSound = 0;
+      source.connect(this.analyser!); source.connect(this.output!); this.node = source;
+      const measure = this.meter();
+      let last = -1, speaking = false, lastSound = 0, before = 0;
       const tick = (now: number) => {
         if (generation !== this.generation) return;
-        this.analyser!.getByteTimeDomainData(data);
-        let power = 0; for (const value of data) power += ((value - 128) / 128) ** 2;
-        envelope = envelope * .6 + Math.max(0, Math.sqrt(power / data.length) - .012) * .4;
-        const frame = mouthBetween(1, 5, Math.min(1, envelope * 6));
+        const { frame, rms } = measure(before ? now - before : 16); before = now;
         if (frame !== last) { last = frame; this.onFrame(frame); }
-        if (envelope > .006) lastSound = now;
+        if (rms > .01) lastSound = now;
         const next = lastSound > 0 && now - lastSound < 220;
         if (next !== speaking) { speaking = next; this.onState(speaking); }
         this.raf = requestAnimationFrame(tick);
@@ -66,17 +84,13 @@ export class AudioLipSync {
       if (generation !== this.generation || element.paused) return;
       let source = this.sources.get(element);
       if (!source) { source = this.context!.createMediaElementSource(element); this.sources.set(element, source); }
-      source.connect(this.analyser!); this.node = source;
-      const data = new Uint8Array(this.analyser!.fftSize);
-      let envelope = 0, last = -1;
+      source.connect(this.analyser!); source.connect(this.output!); this.node = source;
+      const measure = this.meter();
+      let last = -1, before = 0;
       this.onState(true);
       const tick = () => {
         if (generation !== this.generation) return;
-        this.analyser!.getByteTimeDomainData(data);
-        let power = 0; for (const value of data) power += ((value - 128) / 128) ** 2;
-        const amplitude = Math.sqrt(power / data.length);
-        envelope = envelope * .6 + Math.max(0, amplitude - .012) * .4;
-        const frame = mouthBetween(1, 5, Math.min(1, envelope * 6));
+        const now = performance.now(), { frame } = measure(before ? now - before : 16); before = now;
         if (frame !== last) { last = frame; this.onFrame(frame); }
         this.raf = requestAnimationFrame(tick);
       };
@@ -94,5 +108,5 @@ export class AudioLipSync {
     this.active = undefined; this.onFrame(1); this.onState(false);
   }
 
-  dispose() { this.stop(); void this.context?.close(); this.context = undefined; this.analyser = undefined; this.sources = new WeakMap(); }
+  dispose() { this.stop(); void this.context?.close(); this.context = undefined; this.analyser = undefined; this.output = undefined; this.sources = new WeakMap(); }
 }

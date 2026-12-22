@@ -50,3 +50,49 @@ export function speechFrame(cues: readonly TimedMouthCue[], elapsed: number, anc
   const duration = Math.min(.05, (cue.end - cue.start) * .65);
   return mouthBetween(from, cue.frame, duration > 0 ? (elapsed - cue.start) / duration : 1);
 }
+
+// Ağız şekli çeşitleri: aynı açıklığın yuvarlak (o, u) ve yayvan (e, i) hâli. Kimlik = açıklık kimliği + ofset.
+export type MouthShape = -1 | 0 | 1;                         // −1 yuvarlak, 0 nötr, +1 yayvan
+export const SHAPE_OFFSET = { round: 100, wide: 200 } as const;
+export const baseFrame = (frame: number) => frame % 100;
+export const shapedFrame = (frame: number, shape: MouthShape) => frame === 1 || shape === 0 ? frame : frame + (shape < 0 ? SHAPE_OFFSET.round : SHAPE_OFFSET.wide);
+/** Karenin açıklığı, 0 (kapalı) … 1 (en açık). */
+export const frameOpenness = (frame: number) => positionOf(baseFrame(frame)) / 4;
+
+/** Sürekli açıklık/şekil değerini kareye çevirir; komşu kareler arasında titremeyi önlemek için eşikler çift yönlüdür. */
+export class MouthQuantizer {
+  private pose: typeof MOUTH_POSES[number] = MOUTH_POSES[0];
+  private shape: MouthShape = 0;
+  reset() { this.pose = MOUTH_POSES[0]; this.shape = 0; }
+  frame(open: number, shape: number): number {
+    const position = Math.max(0, Math.min(1, open)) * 4;
+    if (Math.abs(position - this.pose.position) > 0.24) {
+      let closest: typeof MOUTH_POSES[number] = MOUTH_POSES[0];
+      for (const pose of MOUTH_POSES) if (Math.abs(pose.position - position) < Math.abs(closest.position - position)) closest = pose;
+      this.pose = closest;
+    }
+    const enter = 0.42, leave = 0.22;
+    if (this.shape === 0) this.shape = shape > enter ? 1 : shape < -enter ? -1 : 0;
+    else if (shape * this.shape < leave) this.shape = shape * -this.shape > enter ? (-this.shape as MouthShape) : 0;
+    return shapedFrame(this.pose.id, this.shape);
+  }
+}
+
+export const SMILE_FRAME = 301;
+export const frameShape = (frame: number): MouthShape => frame >= 200 && frame < 300 ? 1 : frame >= 100 && frame < 200 ? -1 : 0;
+/** Sürekli ağız durumu -> karıştırılacak kareler ve ağırlıkları (toplam 1). Kareler arası geçiş böylece sıçramasız olur. */
+export function mouthMix(position: number, shape: number, smile = 0): [number, number][] {
+  const at = Math.max(0, Math.min(4, position)), s = Math.max(-1, Math.min(1, shape)), mix = new Map<number, number>();
+  let upper = MOUTH_POSES.findIndex(pose => pose.position >= at); if (upper < 0) upper = MOUTH_POSES.length - 1;
+  const b = MOUTH_POSES[upper], a = MOUTH_POSES[Math.max(0, upper - 1)];
+  const f = b.position > a.position ? (at - a.position) / (b.position - a.position) : 1;
+  const add = (id: number, weight: number) => { if (weight > 0) mix.set(id, (mix.get(id) ?? 0) + weight); };
+  for (const [pose, weight] of [[a, 1 - f], [b, f]] as const) {
+    add(pose.id, weight * (1 - Math.abs(s)));
+    add(shapedFrame(pose.id, s < 0 ? -1 : 1), weight * Math.abs(s));
+  }
+  const closed = mix.get(1) ?? 0, grin = Math.max(0, Math.min(1, smile)) * closed;      // gülümseme yalnızca kapalı ağızda
+  if (grin > 0) { mix.set(1, closed - grin); add(SMILE_FRAME, grin); }
+  const kept = [...mix].filter(([, weight]) => weight > 0.004), total = kept.reduce((sum, [, weight]) => sum + weight, 0);
+  return kept.map(([id, weight]) => [id, weight / total]);
+}

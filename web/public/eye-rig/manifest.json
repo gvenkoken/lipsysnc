@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 4,
   "canvas": {
     "width": 1122,
     "height": 1117
@@ -10,78 +10,116 @@
     "width": 295,
     "height": 69
   },
-  "base": "base.png",
-  "mask": "eye-mask.png",
+  "brows": {
+    "crop": {
+      "x": 354,
+      "y": 333,
+      "width": 413,
+      "height": 134
+    },
+    "frames": [
+      {
+        "id": 1,
+        "file": "brows-01.webp",
+        "width": 413,
+        "height": 134
+      },
+      {
+        "id": 2,
+        "file": "brows-02.webp",
+        "width": 413,
+        "height": 134
+      }
+    ],
+    "raisePx": 4.5
+  },
   "source": "inputs/portrait.png (avatar_rig/scripts/a06_rig.py)",
   "frames": [
     {
       "id": 1,
-      "file": "eyes-01.png",
+      "file": "eyes-01.webp",
       "width": 295,
       "height": 69,
-      "alphaHash": "c36479bb065f22366f91a8eb9fcadaf5d879dc42d025306c87f43e256db86f7a",
       "outsideMaskChangedPixels": 0,
       "insideChangedPixels": 0
     },
     {
       "id": 2,
-      "file": "eyes-02.png",
+      "file": "eyes-02.webp",
       "width": 295,
       "height": 69,
-      "alphaHash": "c36479bb065f22366f91a8eb9fcadaf5d879dc42d025306c87f43e256db86f7a",
       "outsideMaskChangedPixels": 0,
       "insideChangedPixels": 3951
     },
     {
       "id": 3,
-      "file": "eyes-03.png",
+      "file": "eyes-03.webp",
       "width": 295,
       "height": 69,
-      "alphaHash": "c36479bb065f22366f91a8eb9fcadaf5d879dc42d025306c87f43e256db86f7a",
       "outsideMaskChangedPixels": 0,
       "insideChangedPixels": 4751
     },
     {
       "id": 4,
-      "file": "eyes-04.png",
+      "file": "eyes-04.webp",
       "width": 295,
       "height": 69,
-      "alphaHash": "c36479bb065f22366f91a8eb9fcadaf5d879dc42d025306c87f43e256db86f7a",
       "outsideMaskChangedPixels": 0,
       "insideChangedPixels": 5143
     },
     {
       "id": 5,
-      "file": "eyes-05.png",
+      "file": "eyes-05.webp",
       "width": 295,
       "height": 69,
-      "alphaHash": "c36479bb065f22366f91a8eb9fcadaf5d879dc42d025306c87f43e256db86f7a",
       "outsideMaskChangedPixels": 0,
       "insideChangedPixels": 2075
     },
     {
       "id": 6,
-      "file": "eyes-06.png",
+      "file": "eyes-06.webp",
       "width": 295,
       "height": 69,
-      "alphaHash": "c36479bb065f22366f91a8eb9fcadaf5d879dc42d025306c87f43e256db86f7a",
       "outsideMaskChangedPixels": 0,
       "insideChangedPixels": 2037
     },
     {
       "id": 7,
-      "file": "eyes-07.png",
+      "file": "eyes-07.webp",
       "width": 295,
       "height": 69,
-      "alphaHash": "c36479bb065f22366f91a8eb9fcadaf5d879dc42d025306c87f43e256db86f7a",
       "outsideMaskChangedPixels": 0,
       "insideChangedPixels": 1841
+    },
+    {
+      "id": 8,
+      "file": "eyes-08.webp",
+      "width": 295,
+      "height": 69,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 1927
+    },
+    {
+      "id": 9,
+      "file": "eyes-09.webp",
+      "width": 295,
+      "height": 69,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 1919
+    },
+    {
+      "id": 10,
+      "file": "eyes-10.webp",
+      "width": 295,
+      "height": 69,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 1861
     }
   ],
   "timing": {
-    "blinkMinMs": 7000,
-    "blinkMaxMs": 11000,
-    "gazeMinMs": 16000,
-    "gazeMaxMs": 24000
+    "blinkMinMs": 2600,
+    "blinkMaxMs": 5200,
+    "gazeMinMs": 3500,
+    "gazeMaxMs": 8000
   }
 }
