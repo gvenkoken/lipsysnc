@@ -28,7 +28,7 @@ web projesi ──PCM16 ses + flush/interrupt──▶  WebSocket /ws  (Azure T4
 | `web/musetalk-live.js` | Herhangi bir web projesine eklenecek istemci (bağımlılık yok, ES modül) |
 | `web/index.html` | Demo: örnek ses, dosya, bas-konuş mikrofon, susturma, ölçümler |
 
-Servis, `~/audit/avatar_lab.py` içindeki model ve harmanlama kodunu kullanır. Avatar `~/audit/avatars/man_P10` klasöründedir; `Avatar_15s.mp4` tam çözünürlükte hazırlanmıştır (1086×1448).
+Servis, `~/audit/avatar_lab.py` içindeki model ve harmanlama kodunu kullanır. Avatar `~/audit/avatars/man_P10` klasöründedir; `Avatar_15s.mp4` tam çözünürlükte hazırlanmıştır (1086×1448); yayın 720×960'a küçültülür (`--out_h 960`), böylece 256 piksel üretilen ağız kendi boyutuna yakın kalır ve aynı bit hızında görüntü daha temiz olur.
 
 ## Çalıştırma
 
@@ -58,7 +58,7 @@ Güncelleme: `server/*` → `~/audit/live/`, `web/*` → `~/audit/live/web/` (sc
 | istemci → | `{"type":"flush"}` | Konuşmanın sonu (ör. bir TTS cümlesi). Sıradaki konuşma boşluksuz arkasından oynar |
 | istemci → | `{"type":"interrupt"}` | Söz kesme: sıradaki her şey atılır, avatar boşta döngüsüne döner |
 | → istemci | `{"type":"init", mime, width, height, fps, sample_rate}` | Ardından gelen ilk ikili mesaj MP4 init segmentidir |
-| → istemci | ikili | `moof+mdat` parçaları (~120 ms) |
+| → istemci | ikili | `moof+mdat` parçaları (~80 ms) |
 | → istemci | `{"type":"utterance", id, state, stream_t, latency_ms}` | `started` / `ended`. `stream_t` = videodaki başlangıç saniyesi |
 | → istemci | `{"type":"stats", out_fps, gen_fps_busy, whisper_ms, underruns, …}` | 2 sn'de bir |
 | → istemci | `{"type":"error", code}` | `busy`: GPU'da zaten bir oturum var (T4 başına 1) |
@@ -99,7 +99,7 @@ avatar.addEventListener('shown', e => console.log(e.detail.end_to_end_ms));
 
 - **Tek oturum:** T4 başına 1 oturum. İkinci bağlantı `busy` hatası alır.
 - **Gecikmeyi azaltma:**
-  - Parça süresini 120 ms'den 60–80 ms'ye indirmek ve oynatma hedefini sıkılaştırmak.
+  - Yapıldı: parça süresi 80 ms, akış ön beklemesi 8 kare, tarayıcı oynatma hedefi 180 ms (varsayılanlar). Ses, ağız sesin gerisinde kalmasın diye 40 ms geciktirilir (`--audio_delay_ms`).
   - Mikrofon modunda baştaki payı 12 kareden 8 kareye indirmek.
   - İlk parti için 2 kare denemek.
 - **Mikrofon modunda Whisper:** Her yeni parçada baştan hesaplanıyor (%7–9 GPU). Kayan pencereyle kısaltılabilir.

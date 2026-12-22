@@ -266,6 +266,7 @@ class Session:
         # O_RDWR: opening never blocks (ffmpeg reads video stdin first, then opens the fifo)
         afd = os.fdopen(os.open(self.fifo, os.O_RDWR), "wb", buffering=0)
         period = 1.0 / FPS; t_next = time.perf_counter(); last = self.e.frames[self.e.cycle[0]]
+        held = bytes(2 * int(self.sr * self.a.audio_delay_ms / 1000))   # audio lags the picture by this much (lips lead the sound)
         try:
             while self.alive:
                 now = time.perf_counter()
@@ -294,6 +295,7 @@ class Session:
                     else:
                         frame = self.e.frames[self.e.cycle[self.c % self.e.L]]; aud = self.silence; self.c += 1
                 for x in ev: self.event(**x)
+                if held: held += aud; aud, held = held[:2 * self.spf], held[2 * self.spf:]
                 self.ff.stdin.write(frame.tobytes()); afd.write(aud)
                 last = frame; self.st["emitted"] += 1
         except (BrokenPipeError, ValueError, OSError):
@@ -436,13 +438,14 @@ if __name__ == "__main__":
     p.add_argument("--web", default=os.path.join(ROOT, "live/web")); p.add_argument("--sample", default=os.path.join(ROOT, "live/web/sample_tr.wav"))
     p.add_argument("--batch", type=int, default=8); p.add_argument("--first_batch", type=int, default=4)
     p.add_argument("--lead_flushed", type=int, default=8, help="frames reserved before a complete utterance starts")
-    p.add_argument("--lead_stream", type=int, default=12, help="frames reserved before a streamed (mic) utterance starts")
+    p.add_argument("--lead_stream", type=int, default=8, help="frames reserved before a streamed (mic) utterance starts")
     p.add_argument("--max_ahead", type=int, default=50, help="max generated-but-not-shown frames (memory bound)")
     p.add_argument("--detail", type=float, default=1.0)
     p.add_argument("--gate_floor_db", type=float, default=-50.0); p.add_argument("--gate_range_db", type=float, default=30.0)
     p.add_argument("--gate_hang", type=int, default=1); p.add_argument("--gate_ramp", type=int, default=4)
-    p.add_argument("--bitrate", default="3M"); p.add_argument("--out_h", type=int, default=0, help="scale output height (0 = native)")
-    p.add_argument("--frag_ms", type=int, default=120)
+    p.add_argument("--bitrate", default="3M"); p.add_argument("--out_h", type=int, default=960, help="scale output height (0 = native); 960 keeps the 256 px generated mouth close to its native size")
+    p.add_argument("--frag_ms", type=int, default=80)
+    p.add_argument("--audio_delay_ms", type=int, default=40, help="delay the audio track so the mouth does not trail the sound")
     a = p.parse_args()
     t = time.time(); eng = Engine(a); warmup(eng, a)
     print(json.dumps(dict(ready=True, avatar=a.avatar, size=[eng.W, eng.H], loop_frames=eng.L, load_s=round(time.time() - t, 1),

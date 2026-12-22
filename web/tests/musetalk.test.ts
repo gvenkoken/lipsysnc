@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { floatToPcm16, liveUrl, type MuseTalkClient, type UtteranceEvent } from '../src/musetalk/client.ts';
-import { MuseTalkPlayer } from '../src/musetalk/player.ts';
+import { MuseTalkPlayer, SilenceTrimmer } from '../src/musetalk/player.ts';
 import { chatReady, choicesFor, DEFAULT_STATE, selection } from '../src/flow/flow.ts';
 import { estimate, DEFAULT_USAGE } from '../src/flow/cost.ts';
 
@@ -77,26 +77,45 @@ test('Musetalk panoda OpenAI zinciriyle çalışır ve GPU sunucusu maliyete ekl
   assert.deepEqual(cost.parts.map(part => part.role), ['avatar', 'stt', 'llm', 'tts']);
 });
 
+const loud = (frames: number, value = 8000) => new Int16Array(frames * 240).fill(value), hush = (frames: number) => new Int16Array(frames * 240);
+const bytesOf = (samples: Int16Array) => [...new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength)];
+
+test('sessizlik kırpıcı: baştaki sessizlik kısalır, cümle içi durak kalır, sondaki sessizlik sınırlanır', () => {
+  const trimmer = new SilenceTrimmer(24000, { lead: .04, tail: .3 });
+  const first = trimmer.push(new Int16Array([...hush(50), ...loud(10)]));            // 0,5 sn sessizlik + 0,1 sn ses
+  assert.equal(first.length, (4 + 10) * 240); assert.equal(first[4 * 240 - 1], 0); assert.equal(first[4 * 240], 8000);
+  assert.equal(trimmer.push(hush(20)).length, 0);                                    // durak mı son mu henüz belli değil
+  assert.equal(trimmer.push(loud(5)).length, (20 + 5) * 240);                        // cümle içi durak aynen geçer
+  assert.equal(trimmer.push(hush(170)).length, 0); assert.equal(trimmer.end().length, 30 * 240);   // 1,7 sn'lik son → 0,3 sn
+  assert.equal(new SilenceTrimmer(24000).push(hush(40)).length, 0); const silent = new SilenceTrimmer(24000); silent.push(hush(40)); assert.equal(silent.end().length, 0);
+  // Parça sınırı dilim ortasına denk gelse de örnek kaybolmaz
+  const split = new SilenceTrimmer(24000), whole = loud(7), a = split.push(whole.slice(0, 500)), b = split.push(whole.slice(500));
+  assert.equal(a.length + b.length, 7 * 240);
+});
+
 test('akışla oynatma: ses geldikçe aktarılır, bölünmüş örnek birleştirilir, cümle sonunda flush gider; söz kesilince aktarım durur', async () => {
   const { client, player } = setup();
   const feed = (chunks: number[][]) => new ReadableStream<Uint8Array>({ start(controller) { for (const chunk of chunks) controller.enqueue(new Uint8Array(chunk)); controller.close(); } });
   assert.equal(player.streamRate, 24000);
   const shown: string[] = []; let finished = false;
-  const speech = player.stream(feed([[1, 0, 2], [0, 3, 0], []]), () => shown.push('bir'));
+  const speechBytes = bytesOf(new Int16Array([...hush(30), ...loud(20), ...hush(100)]));       // 0,3 sn sessizlik + 0,2 sn ses + 1 sn sessizlik
+  const speech = player.stream(feed([speechBytes.slice(0, 4801), speechBytes.slice(4801), []]), () => shown.push('bir'));   // tek sayıda bayt: örnek ikiye bölünür
   void speech.done.then(() => { finished = true; });
   await speech.sent;
-  assert.deepEqual(client.sent.map(samples => [...samples]), [[1], [2, 3]]);       // tek kalan bayt sonraki parçayla birleşir
+  const total = client.sent.reduce((sum, samples) => sum + samples.length, 0);
+  assert.equal(total, (4 + 20 + 30) * 240);                                          // baş 40 ms, son 300 ms kalır
+  assert.equal(client.sent[0][4 * 240], 8000);                                       // bölünen örnek doğru birleşti
   assert.deepEqual(client.commands, ['flush']); assert.ok(player.speaking);
   client.event({ id: 1, state: 'started', stream_t: 1 }); client.advance(1); assert.deepEqual(shown, ['bir']);
   client.event({ id: 1, state: 'ended', stream_t: 2 }); client.advance(2); await tick(); assert.ok(finished && !player.speaking);
-  // Boş ses: sunucuda konuşma açılmaz, sıra numarası kaymaz
-  let empty = false; const none = player.stream(feed([]), () => { empty = true; }); await none.sent; await none.done; assert.ok(empty);
-  const next = player.stream(feed([[5, 0]]), () => shown.push('iki')); await next.sent;
+  // Boş ya da tümüyle sessiz ses: sunucuda konuşma açılmaz, sıra numarası kaymaz
+  let empty = false; const none = player.stream(feed([bytesOf(hush(20))]), () => { empty = true; }); await none.sent; await none.done; assert.ok(empty);
+  const next = player.stream(feed([bytesOf(loud(3))]), () => shown.push('iki')); await next.sent;
   client.event({ id: 2, state: 'started', stream_t: 3 }); client.advance(3); assert.deepEqual(shown, ['bir', 'iki']);
   // Söz kesme: süren aktarım yeni ses göndermez
   let push!: (bytes: number[]) => void;
   const slow = player.stream(new ReadableStream<Uint8Array>({ start(controller) { push = bytes => controller.enqueue(new Uint8Array(bytes)); } }));
-  push([7, 0]); await tick(); const before = client.sent.length;
-  player.stop(); push([8, 0]); await slow.sent; await slow.done; await next.done;
+  push(bytesOf(loud(2))); await tick(); const before = client.sent.length;
+  player.stop(); push(bytesOf(loud(2))); await slow.sent; await slow.done; await next.done;
   assert.equal(client.sent.length, before); assert.equal(client.commands.at(-1), 'interrupt');
 });
