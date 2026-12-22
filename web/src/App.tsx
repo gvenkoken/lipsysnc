@@ -8,13 +8,13 @@ import { RealtimeConversation, type RealtimeState } from './chat/realtime';
 import { SynthesiaConversation } from './chat/synthesia';
 import { GeminiConversation } from './chat/gemini';
 import VideoAvatar from './video-avatar/VideoAvatar';
+import MuseTalkAvatar from './musetalk/MuseTalkAvatar';
 import FlowBoard, { loadChoiceState } from './flow/FlowBoard';
 import ProfileMenu from './chat/ProfileMenu';
 import { loadProfile, profileQuery, saveProfile, type Profile } from './chat/profile';
 import type { Source as KnowledgeSource } from './chat/gemini';
 import { chatReady } from './flow/flow';
-import type { AvatarPlayer } from './video-avatar/player';
-import { AvatarConversation, type AssistantStatus } from './chat/assistant';
+import { AvatarConversation, type AssistantStatus, type SpeechPlayer } from './chat/assistant';
 import { VoiceInput, type VoiceState } from './chat/voice-input';
 
 type Message = { id: number; text: string; role?: 'user' | 'assistant'; liveId?: string };
@@ -101,9 +101,10 @@ export default function App() {
       return current.map((item, i) => i === index ? { ...item, text: message.text } : item);
     }),
   }));
-  // --- Video avatar ---
-  const video = settings.mode === 'video';
-  const player = useRef<AvatarPlayer | undefined>(undefined);
+  // --- Video avatar ve Musetalk avatar: aynı sohbet hattı (STT → LLM → cümle cümle TTS → oynatıcı) ---
+  const museTalk = settings.mode === 'musetalk';
+  const video = settings.mode === 'video' || museTalk;
+  const player = useRef<SpeechPlayer | undefined>(undefined);
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [videoSpeaking, setVideoSpeaking] = useState(false);
   const [voiceState, setVoiceState] = useState<VoiceState>('idle');
@@ -277,7 +278,7 @@ export default function App() {
   return <main className="blank-page" aria-label="PMI Assistant demo sayfası">
     <ProfileMenu profile={profile} onChange={changeProfile} />
     <FlowBoard mode={settings.mode} onMode={mode => changeSettings({ ...settings, mode })} onReady={setReady} />
-    {<section ref={panel} id="pmi-chat" hidden={!open} className={`chat-panel ${textView ? 'text-view' : 'avatar-view'}${video ? ' video-mode' : ''}`} role="dialog" aria-modal="false" aria-labelledby="chat-title" onKeyDown={event => {
+    {<section ref={panel} id="pmi-chat" hidden={!open} className={`chat-panel ${textView ? 'text-view' : 'avatar-view'}${video ? ' video-mode' : ''}${museTalk ? ' musetalk-mode' : ''}`} role="dialog" aria-modal="false" aria-labelledby="chat-title" onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); close(); }
     }}>
       <header className="chat-header">
@@ -290,7 +291,9 @@ export default function App() {
       </header>
       <div id="chat-content" className="chat-content">
         <div className="avatar-stage" hidden={textView}>
-          {video ? open && <VideoAvatar state={videoState} onReady={value => { player.current = value; assistant.player = value; }} onState={state => setVideoSpeaking(state === 'speaking')} /> : settings.mode === 'local' ? <Avatar frame={frame} mode={mode} /> : null}
+          {video ? open && (museTalk
+            ? <MuseTalkAvatar key="musetalk" onReady={value => { player.current = value; assistant.player = value; }} onState={state => setVideoSpeaking(state === 'speaking')} />
+            : <VideoAvatar state={videoState} onReady={value => { player.current = value; assistant.player = value; }} onState={state => setVideoSpeaking(state === 'speaking')} />) : settings.mode === 'local' ? <Avatar frame={frame} mode={mode} /> : null}
           <video key="gemini-video" ref={geminiVideoElement} className="synthesia-video" hidden={settings.mode !== 'gemini' || !geminiHasVideo} autoPlay playsInline aria-label="Gemini canlı avatarı" onClick={() => gemini.resumeAudio()} />
           {settings.mode === 'gemini' && !geminiHasVideo && <div className="synthesia-placeholder"><CircleUserRound size={52} strokeWidth={1} aria-hidden="true" /><div><strong>Gemini avatarı</strong><span>{connecting ? 'Canlı avatar hazırlanıyor…' : 'Avatar bağlanamadı; mikrofon düğmesiyle yeniden deneyin'}</span></div></div>}
           <video key="synthesia-video" ref={videoElement} className="synthesia-video" hidden={settings.mode !== 'synthesia' || !videoStream} autoPlay muted playsInline aria-label="Synthesia canlı avatarı" onClick={() => synthesia.resumeAudio()} />

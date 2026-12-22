@@ -12,7 +12,8 @@ test('akış: Avatar -> STT -> LLM -> TTS -> Avatar sırası ve kenarlar tutarl�
 });
 
 test('avatar seçenekleri sohbet modlarıyla birebir eşleşir', () => {
-  assert.deepEqual(OPTIONS.avatar.map(option => option.mode), ['gemini', 'synthesia', 'local'], 'Gemini ilk sırada; Custom menüde yok');
+  assert.deepEqual(OPTIONS.avatar.map(option => option.mode), ['gemini', 'synthesia', 'local', 'musetalk'], 'Gemini ilk sırada; Custom menüde yok');
+  assert.equal(avatarOption('musetalk').label, 'Musetalk avatar');
   assert.equal(avatarOption('video').label, 'Custom', 'gizli mod: yalnızca kayıtlı ayarla');
   assert.equal(avatarOption('synthesia').label, 'Synthesia');
   for (const role of ['stt', 'llm', 'tts'] as const) assert.deepEqual(OPTIONS[role].filter(option => option.wired).map(option => option.value), ['openai'], 'custom zincirinde bağlı olan yalnızca OpenAI');

@@ -11,6 +11,7 @@ test('default and invalid settings select the Gemini avatar with voice on; expli
   assert.deepEqual(parseSettings('{"mode":"video","voice":false}'), { mode: 'video', synthesiaAvatar: 'default', voice: false });
   assert.deepEqual(parseSettings('{"mode":"local","synthesiaAvatar":"default"}'), { mode: 'local', synthesiaAvatar: 'default', voice: true });
   assert.deepEqual(parseSettings('{"mode":"gemini","synthesiaAvatar":"default"}'), { mode: 'gemini', synthesiaAvatar: 'default', voice: true });
+  assert.deepEqual(parseSettings('{"mode":"musetalk"}'), { mode: 'musetalk', synthesiaAvatar: 'default', voice: true });
   assert.deepEqual(parseSettings('{"mode":"other","synthesiaAvatar":"other"}'), DEFAULT_SETTINGS);
   assert.deepEqual(SYNTHESIA_AVATARS.map(avatar => avatar.value), ['default', 'custom']);
 });

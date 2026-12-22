@@ -1,4 +1,4 @@
-export const MODES = [{ value: 'video', label: 'Video avatar' }, { value: 'local', label: 'Avatar + OpenAI' }, { value: 'synthesia', label: 'Synthesia' }, { value: 'gemini', label: 'Gemini' }] as const;
+export const MODES = [{ value: 'video', label: 'Video avatar' }, { value: 'local', label: 'Avatar + OpenAI' }, { value: 'synthesia', label: 'Synthesia' }, { value: 'gemini', label: 'Gemini' }, { value: 'musetalk', label: 'Musetalk avatar' }] as const;
 export const SYNTHESIA_AVATARS = [{ value: 'default', label: 'Synthesia avatarı' }, { value: 'custom', label: 'Bizim karakter' }] as const;
 export type AvatarChoice = (typeof SYNTHESIA_AVATARS)[number]['value'];
 export type Settings = { mode: (typeof MODES)[number]['value']; synthesiaAvatar: AvatarChoice; voice: boolean };
@@ -11,7 +11,7 @@ export function parseSettings(raw: string | null): Settings {
     const data: unknown = JSON.parse(raw ?? 'null');
     if (!data || typeof data !== 'object') return { ...DEFAULT_SETTINGS };
     const value = data as Record<string, unknown>;
-    return { mode: value.mode === 'local' || value.mode === 'gemini' || value.mode === 'synthesia' || value.mode === 'video' ? value.mode : DEFAULT_SETTINGS.mode, synthesiaAvatar: value.synthesiaAvatar === 'custom' ? 'custom' : 'default', voice: value.voice !== false };
+    return { mode: value.mode === 'local' || value.mode === 'gemini' || value.mode === 'synthesia' || value.mode === 'video' || value.mode === 'musetalk' ? value.mode : DEFAULT_SETTINGS.mode, synthesiaAvatar: value.synthesiaAvatar === 'custom' ? 'custom' : 'default', voice: value.voice !== false };
   } catch { return { ...DEFAULT_SETTINGS }; }
 }
 

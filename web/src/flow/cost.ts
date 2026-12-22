@@ -67,6 +67,9 @@ export const AVATAR_RATES: Record<Mode, { label: string; rate: Rate }[]> = {
     { label: 'Gemini avatar görüntüsü', rate: { perMinute: perSpeak(6192 * 60 / 1e6), basis: 'Video çıkışı: $1 / 1M token, 6.192 token/sn; yalnızca avatar konuşurken', verified: false } },
   ],
   local: [{ label: 'Avatar', rate: { perMinute: 0, basis: 'Tarayıcıda çizilir; servis ücreti yok', verified: true } }],
+  // Kendi GPU sunucumuz: T4 başına aynı anda 1 oturum. Sunucunun yalnızca oturum süresince açık olduğu varsayılır;
+  // 7/24 açık tek sunucu ayda ≈ $449 + disk ≈ $9,6 tutar (Azure Retail Prices API, Italy North, Linux).
+  musetalk: [{ label: 'Musetalk GPU sunucusu', rate: { perMinute: .615 / 60, basis: 'Azure NC4as_T4_v3: $0,615 / saat; T4 başına 1 oturum, sunucu yalnızca oturumda açık varsayıldı', verified: false } }],
 };
 
 export type CostPart = { key: string; role: Role; label: string; perMinute: number; monthly: number; basis: string; verified: boolean };

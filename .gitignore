@@ -39,3 +39,6 @@ Desktop.ini
 avatar_rig/work/
 avatar_rig/preview/a0*
 viseme_analysis/models/selfie_multiclass_256x256.tflite
+
+# Sunucu adresi ve hesap bilgisi içeren devir notu: yalnızca yerelde durur
+docs/musetalk-handoff-prompt.md

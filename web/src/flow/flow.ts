@@ -10,7 +10,7 @@ export type FlowEdge = { from: string; to: string; label: string };
  *  litellm: sağlayıcıya LiteLLM üzerinden erişilebilir (docs.litellm.ai, 13 Kasım 2026). */
 export type FlowOption = { value: string; label: string; detail: string; wired: boolean; mode?: Mode; litellm?: boolean };
 export type Choices = Record<Exclude<Role, 'avatar'>, string>;
-/** Her avatar türünün kendi zinciri vardır: Custom için ayrı, Synthesia için ayrı seçim tutulur. */
+/** Her avatar türünün kendi zinciri vardır: Custom için ayrı, Synthesia için ayrı seçim tutulur. Musetalk, Custom'ın zincirini kullanır. */
 export type ChoiceState = { video: Choices; synthesia: Choices; local: Choices };
 /** Uygulamadaki bağlantısı OpenAI Realtime ile kurulu olan avatarlar: zincir seçilebilir ama yalnızca Realtime bağlı. */
 const REALTIME_MODES: Mode[] = ['synthesia', 'local'];
@@ -39,6 +39,8 @@ export const OPTIONS: Record<Role, FlowOption[]> = {
     { value: 'gemini', label: 'Gemini', detail: 'Live · sesten sese', wired: true, mode: 'gemini' },
     { value: 'synthesia', label: 'Synthesia', detail: 'Canlı avatar', wired: true, mode: 'synthesia' },
     { value: 'realtime', label: 'Çizim avatar', detail: 'Tarayıcıda çizilir', wired: true, mode: 'local' },
+    // Kendi GPU sunucumuz (MuseTalk 1.5 + TensorRT, Azure T4). Zinciri Custom ile aynı: OpenAI STT → LLM → TTS.
+    { value: 'musetalk', label: 'Musetalk avatar', detail: 'Kendi GPU sunucumuz', wired: true, mode: 'musetalk' },
   ],
   stt: [
     { value: 'openai', label: 'OpenAI', detail: 'gpt-transcribe', wired: true, litellm: true },

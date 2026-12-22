@@ -224,3 +224,6 @@
 /* Çizim avatarın stüdyo zemini: tuval saydamdır, ışık başın arkasında toplanır, kenarlar kararır */
 .avatar-stage:has(.avatar-canvas){background:radial-gradient(ellipse 62% 70% at 50% 36%,#465468 0%,#2f3a4b 38%,#1a212c 72%,#0d1117 100%)}
 .avatar-canvas{filter:drop-shadow(0 6px 18px rgba(0,0,0,.35))}
+/* --- Musetalk avatar: sunucudan gelen video (3:4), yüz ortada kalacak biçimde kare sahneye kırpılır --- */
+.musetalk-video{display:block;position:absolute;left:50%;top:0;transform:translateX(-50%);width:var(--video-avatar-size);height:var(--video-avatar-size);object-fit:cover;object-position:50% 12%;background:#000;cursor:pointer}
+.musetalk-mode .avatar-loading{z-index:1;background:#10141bcc}

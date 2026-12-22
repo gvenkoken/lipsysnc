@@ -6,6 +6,7 @@ import { createSynthesiaHandler } from './synthesia.ts';
 import { createSynthesiaManager } from './synthesia-manager.ts';
 import { createGeminiHandler } from './gemini.ts';
 import { createAvatarHandler, AVATAR_DEFAULTS } from './avatar.ts';
+import { createMuseTalkHandler, MUSETALK_DEFAULT_URL } from './musetalk.ts';
 import { createRag } from './rag.ts';
 import { loadEnv } from './env.ts';
 import { BACKEND_ROOT, RAG_DOCS, RAG_VECTOR_CACHE } from './paths.ts';
@@ -39,16 +40,20 @@ const avatar = createAvatarHandler({ getConfig: () => {
     ttsModel: values.OPENAI_TTS_MODEL || AVATAR_DEFAULTS.ttsModel, ttsVoice: values.OPENAI_TTS_VOICE || AVATAR_DEFAULTS.ttsVoice, sttModel: values.OPENAI_STT_MODEL || AVATAR_DEFAULTS.sttModel };
 } });
 
+// Musetalk avatar: kendi GPU sunucumuz. Varsayılan adres SSH tünelinin yerel ucudur.
+const musetalk = createMuseTalkHandler({ getConfig: () => ({ url: env('MUSETALK_').MUSETALK_URL || MUSETALK_DEFAULT_URL }) });
+
 const server = createServer((req, res) => {
   const notFound = () => { if (!res.headersSent) { res.statusCode = 404; res.setHeader('Content-Type', 'application/json; charset=utf-8'); } res.end(JSON.stringify({ error: 'not_found' })); };
-  void avatar(req, res, () => gemini.handler(req, res, () => { void synthesia.handler(req, res, () => { void realtime(req, res, notFound); }); }));
+  void avatar(req, res, () => gemini.handler(req, res, () => musetalk.handler(req, res, () => { void synthesia.handler(req, res, () => { void realtime(req, res, notFound); }); })));
 });
 gemini.attach(server);
+musetalk.attach(server);
 
 let released = false;
 const shutdown = () => {
   if (released) return; released = true;
-  gemini.dispose(); manager.dispose(); void synthesia.dispose();
+  gemini.dispose(); musetalk.dispose(); manager.dispose(); void synthesia.dispose();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 8000).unref();
 };

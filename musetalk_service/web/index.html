@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MuseTalk canlı avatar – demo</title>
+<style>
+  :root { --bg: #f4f6f8; --panel: #fff; --ink: #1d2733; --muted: #6a7787; --line: #dde3ea; --accent: #1f6feb; --danger: #c62828; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  main { display: grid; grid-template-columns: minmax(280px, 460px) minmax(280px, 1fr); gap: 20px; max-width: 1100px; margin: 24px auto; padding: 0 16px; }
+  .stage { background: #dfe9f2; border-radius: 14px; overflow: hidden; aspect-ratio: 3 / 4; position: relative; }
+  video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .badge { position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,.55); color: #fff; padding: 3px 9px; border-radius: 99px; font-size: 12px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+  h1 { font-size: 18px; margin: 0 0 4px; } p.lead { margin: 0 0 14px; color: var(--muted); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; align-items: center; }
+  button, label.file { border: 1px solid var(--line); background: #fff; color: var(--ink); padding: 8px 14px; border-radius: 8px; cursor: pointer; font: inherit; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--danger); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.hold.active { background: var(--danger); border-color: var(--danger); color: #fff; }
+  input[type=file] { display: none; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 12px 0 0; font-variant-numeric: tabular-nums; }
+  dt { color: var(--muted); } dd { margin: 0; }
+  #log { margin-top: 12px; max-height: 220px; overflow: auto; font: 12px/1.5 ui-monospace, Consolas, monospace; background: #f7f9fb; border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="stage">
+    <video id="video" playsinline></video>
+    <span class="badge" id="badge">bağlı değil</span>
+  </div>
+  <section class="panel">
+    <h1>MuseTalk canlı avatar</h1>
+    <p class="lead">Ses gönderildikçe avatar konuşur; ses görüntüyle birlikte gelir. Konuşma yokken avatar boşta döngüde bekler.</p>
+    <div class="row">
+      <button class="primary" id="connect">Bağlan</button>
+      <button id="disconnect" disabled>Bağlantıyı kes</button>
+    </div>
+    <div class="row">
+      <button id="sample" disabled>Örnek Türkçe ses</button>
+      <label class="file" id="fileLabel" aria-disabled="true">Ses dosyası seç<input type="file" id="file" accept="audio/*" disabled></label>
+      <button class="hold" id="mic" disabled>Basılı tut: mikrofon</button>
+      <button class="danger" id="stop" disabled>Sustur</button>
+    </div>
+    <div class="row"><label><input type="checkbox" id="mute"> Videonun sesini kapat (mikrofonla denerken yankıyı önler)</label></div>
+    <dl>
+      <dt>Çıkış FPS</dt><dd id="fps">–</dd>
+      <dt>Üretim hızı (GPU)</dt><dd id="gen">–</dd>
+      <dt>Oynatma gecikmesi</dt><dd id="lag">–</dd>
+      <dt>Son konuşma başlangıcı</dt><dd id="lat">–</dd>
+      <dt>Takılma (kare)</dt><dd id="under">–</dd>
+    </dl>
+    <div id="log"></div>
+  </section>
+</main>
+<script type="module">
+import { MuseTalkLive } from './musetalk-live.js';
+
+const $ = id => document.getElementById(id);
+const wsUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+const avatar = new MuseTalkLive({ url: wsUrl, video: $('video') });
+const log = text => { const el = $('log'); el.textContent += `${new Date().toLocaleTimeString()}  ${text}\n`; el.scrollTop = el.scrollHeight; };
+const live = on => { for (const id of ['sample', 'mic', 'stop', 'disconnect', 'file']) $(id).disabled = !on; $('connect').disabled = on; };
+
+avatar.addEventListener('state', e => { $('badge').textContent = { connecting: 'bağlanıyor…', live: 'canlı', closed: 'bağlı değil' }[e.detail] ?? e.detail; if (e.detail === 'closed') live(false); });
+avatar.addEventListener('error', e => log(`HATA ${e.detail.code}: ${e.detail.message}`));
+avatar.addEventListener('stats', e => {
+  const s = e.detail;
+  $('fps').textContent = s.out_fps; $('gen').textContent = s.gen_fps_busy ? `${s.gen_fps_busy} kare/sn` : 'boşta';
+  $('under').textContent = s.underruns; $('lag').textContent = avatar.lag != null ? `${Math.round(avatar.lag * 1000)} ms` : '–';
+});
+avatar.addEventListener('utterance', e => log(`konuşma #${e.detail.id} ${e.detail.state}${e.detail.latency_ms != null ? ` (sunucu ${e.detail.latency_ms} ms)` : ''}${e.detail.interrupted ? ' – kesildi' : ''}`));
+avatar.addEventListener('shown', e => { $('lat').textContent = `${e.detail.end_to_end_ms} ms (sunucu ${e.detail.server_ms} ms)`; log(`ekranda ağız hareketi: gönderimden ${e.detail.end_to_end_ms} ms sonra`); });
+
+$('connect').onclick = async () => {
+  try { await avatar.connect(); live(true); log('bağlandı'); } catch (err) { log(String(err)); avatar.close(); }
+};
+$('disconnect').onclick = () => { avatar.close(); log('bağlantı kesildi'); };
+$('sample').onclick = async () => log(`örnek ses gönderildi (${(await avatar.speakUrl('sample.wav')).toFixed(1)} sn)`);
+$('file').onchange = async e => { const f = e.target.files[0]; if (f) log(`${f.name} gönderildi (${(await avatar.speakBlob(f)).toFixed(1)} sn)`); e.target.value = ''; };
+$('stop').onclick = () => { avatar.interrupt(); log('susturuldu'); };
+$('mute').onchange = e => { $('video').muted = e.target.checked; };
+const mic = $('mic');
+mic.onpointerdown = async () => { mic.classList.add('active'); try { await avatar.startMic(); } catch (err) { log(String(err)); mic.classList.remove('active'); } };
+for (const ev of ['pointerup', 'pointerleave']) mic.addEventListener(ev, () => { if (mic.classList.contains('active')) { mic.classList.remove('active'); avatar.stopMic(); } });
+</script>
+</body>
+</html>
