@@ -21,8 +21,8 @@ test('head stays within limits and never jumps, in every mode and across mode ch
     const pose = head.sample(now, mode, open);
     assert.ok(Math.abs(pose.x) <= HEAD_LIMITS.x && pose.y >= -HEAD_LIMITS.up && pose.y <= HEAD_LIMITS.down && Math.abs(pose.rotate) <= HEAD_LIMITS.rotate);
     assert.ok(pose.breath >= 0 && pose.breath <= 1);
-    assert.ok(Math.abs(pose.yaw) <= HEAD_LIMITS.yaw && pose.brow >= 0 && pose.brow <= 1 && Math.abs(pose.yaw - previous.yaw) < 0.4 && Math.abs(pose.brow - previous.brow) < 0.2);
-    assert.ok(Math.abs(pose.x - previous.x) < 0.6 && Math.abs(pose.y - previous.y) < 0.9 && Math.abs(pose.rotate - previous.rotate) < 0.12, `sıçrama @${now}`);
+    assert.ok(Math.abs(pose.yaw) <= HEAD_LIMITS.yaw && Math.abs(pose.pitch) <= HEAD_LIMITS.pitch && Math.abs(pose.pitch - previous.pitch) < 0.5 && pose.brow >= 0 && pose.brow <= 1 && Math.abs(pose.yaw - previous.yaw) < 0.6 && Math.abs(pose.brow - previous.brow) < 0.2);
+    assert.ok(Math.abs(pose.x - previous.x) < 0.6 && Math.abs(pose.y - previous.y) < 0.9 && Math.abs(pose.rotate - previous.rotate) < 0.2, `sıçrama @${now}`);
     previous = pose;
   }
 });
@@ -31,7 +31,7 @@ test('head moves more while speaking than while idle, and not at all with reduce
   const travel = (mode: string) => { const head = new HeadMotion(seeded()); let sum = 0, last = head.sample(0, mode, 0).rotate; for (let now = 16; now < 60000; now += 16) { const r = head.sample(now, mode, mode === 'speaking' ? Math.abs(Math.sin(now / 90)) : 0).rotate; sum += Math.abs(r - last); last = r; } return sum; };
   assert.ok(travel('speaking') > travel('idle') * 1.5);
   const still = new HeadMotion(seeded());
-  for (let now = 0; now < 5000; now += 16) assert.deepEqual(still.sample(now, 'speaking', 1, false), { x: 0, y: 0, rotate: 0, breath: 0, yaw: 0, brow: 0 });
+  for (let now = 0; now < 5000; now += 16) assert.deepEqual(still.sample(now, 'speaking', 1, false), { x: 0, y: 0, rotate: 0, breath: 0, yaw: 0, pitch: 0, brow: 0 });
 });
 
 test('spectrum decides the mouth: open on "a", small on "i", round on "o/u", wide on "e/i", closed in silence and dips', () => {

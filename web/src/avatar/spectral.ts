@@ -65,7 +65,8 @@ export class MouthDynamics {
     this.peak = Math.max(rms, this.peak * Math.exp(-dt / 1800));    // yakın geçmişin tepe seviyesi (~2 sn)
     this.local = Math.max(rms, this.local * Math.exp(-dt / 220));   // son hecenin tepesi
     const goal = target(b, rms, rms / Math.max(this.peak, 0.02), rms / Math.max(this.local, 0.02));
-    const rate = goal.open > this.open ? 38 : 75;                   // ms
+    // Açılış hızlı; hece içi küçük dalgalanmalar yavaş izlenir (ağız titremez), ama ses gerçekten kesilince dudaklar çabuk kapanır
+    const rate = goal.open > this.open ? 50 : goal.open < 0.22 ? 50 : 150;   // ms
     this.open += (goal.open - this.open) * (1 - Math.exp(-dt / rate));
     // Ağız kapalıyken şekil taşınmaz; açıldıkça yeni sesin şekline yaklaşır
     const shapeGoal = goal.open > 0.05 ? goal.shape : 0;

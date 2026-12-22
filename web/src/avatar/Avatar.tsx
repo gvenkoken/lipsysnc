@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { MouthRenderer } from './renderer';
-import { EyeMotion } from './eyes';
+import { EyeMotion, eyeMix } from './eyes';
 import { HeadMotion } from './head';
 import { frameOpenness, frameShape, mouthMix } from './poses';
 
@@ -46,8 +46,9 @@ export default function Avatar({ frame, mode }: { frame: number; mode: AvatarMod
       smile += ((lively && mode === 'listening' ? 1 : 0) - smile) * ease(450);              // dinlerken yumuşak ifade
       if (Math.abs(goal - position) < 0.01) position = goal;
       const mix = mouthMix(position, shape, smile);
-      const key = `${mix.map(([id, weight]) => id + '@' + weight.toFixed(2)).join(',')}:${eyeFrame}:${pose.x.toFixed(2)}:${pose.y.toFixed(2)}:${pose.rotate.toFixed(3)}:${pose.breath.toFixed(3)}:${pose.yaw.toFixed(2)}:${pose.brow.toFixed(2)}`;
-      if (key !== drawn) { drawn = key; rig.render(ctx, { mouth: mix, eye: eyeFrame, brow: pose.brow }, pose); }
+      const eyes = eyeMix(eyeFrame, motion.closure);
+      const key = `${eyes.map(([id, weight]) => id + '@' + weight.toFixed(2)).join(',')}:${mix.map(([id, weight]) => id + '@' + weight.toFixed(2)).join(',')}:${eyeFrame}:${pose.x.toFixed(2)}:${pose.y.toFixed(2)}:${pose.rotate.toFixed(3)}:${pose.breath.toFixed(3)}:${pose.yaw.toFixed(2)}:${pose.brow.toFixed(2)}`;
+      if (key !== drawn) { drawn = key; rig.render(ctx, { mouth: mix, eyes, brow: pose.brow }, pose); }
       if (eyeFrame !== lastEye) { lastEye = eyeFrame; setEye(eyeFrame); }
       raf = requestAnimationFrame(tick);
     };

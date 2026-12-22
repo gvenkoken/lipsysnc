@@ -13,11 +13,12 @@ export type MouthManifest = {
   frames: (Sprite & { shape: string })[];
 };
 export type EyeManifest = { version: number; canvas: { width: number; height: number }; crop: Crop; frames: Sprite[]; brows: { crop: Crop; frames: Sprite[] } };
-/** Yüzün o anki görünümü: karıştırılacak ağız kareleri (ağırlıkları toplamı 1), göz karesi, kaş kaldırma 0…1. */
-export type Face = { mouth: readonly (readonly [number, number])[]; eye: number; brow: number };
+/** Yüzün o anki görünümü: karıştırılacak ağız ve göz kareleri (ağırlıkları toplamı 1), kaş kaldırma 0…1. */
+export type Face = { mouth: readonly (readonly [number, number])[]; eyes: readonly (readonly [number, number])[]; brow: number };
 const image = async (file: string, path = ASSET_PATH) => { const i = new Image(); i.src = path + file; await i.decode(); return i; };
 const BREATH = 0.0045;                                         // nefeste gövdenin dikey büyümesi
 const YAW_STRIPS = 24, YAW_HALF_WIDTH = 300;
+const PITCH_STRIPS = 28, PITCH_CENTRE = 450, PITCH_HALF_HEIGHT = 400;   // yüz ortası (göz–burun hizası) ve etki yarı yüksekliği (tuval pikseli)
 
 // Gövde sabit katmandır; baş (taban + ağız + göz + kaş) ayrı kurulur ve boyun ekseninde hafifçe oynatılır.
 // Zemin saydamdır: arka planı sahne (CSS) verir.
@@ -42,16 +43,19 @@ export class MouthRenderer {
   }
   private face: HTMLCanvasElement;
   private turned: HTMLCanvasElement;
+  private nodded: HTMLCanvasElement;
   private faceKey = '';
   private constructor(readonly manifest: MouthManifest, readonly eyeManifest: EyeManifest, private body: HTMLImageElement, private head: HTMLImageElement, private layers: Map<number, HTMLImageElement>, private eyeLayers: HTMLImageElement[], private browLayers: HTMLImageElement[]) {
     this.face = document.createElement('canvas'); this.face.width = manifest.canvas.width; this.face.height = manifest.canvas.height;
     this.turned = document.createElement('canvas'); this.turned.width = manifest.canvas.width; this.turned.height = manifest.canvas.height;
+    this.nodded = document.createElement('canvas'); this.nodded.width = manifest.canvas.width; this.nodded.height = manifest.canvas.height;
   }
   /** Baş tuvali: tabanın maskeyle boşaltılmış yerlerine katmanlar eklenir ("lighter"); ağırlıklı toplam kareler arasını yumuşatır. */
   private compose(face: Face) {
     const mouth = face.mouth.map(([id, weight]) => [this.layers.has(id) ? id : this.layers.has(baseFrame(id)) ? baseFrame(id) : 1, Math.round(weight * 50) / 50] as const).filter(([, weight]) => weight > 0);
     const brow = Math.round(Math.max(0, Math.min(1, face.brow)) * 25) / 25;
-    const key = mouth.join('|') + ':' + face.eye + ':' + brow; if (key === this.faceKey) return; this.faceKey = key;
+    const eyes = face.eyes.map(([id, weight]) => [Math.max(0, Math.min(this.eyeLayers.length - 1, id - 1)), Math.round(weight * 20) / 20] as const).filter(([, weight]) => weight > 0);
+    const key = mouth.join('|') + ':' + eyes.join('|') + ':' + brow; if (key === this.faceKey) return; this.faceKey = key;
     const ctx = this.face.getContext('2d')!, { crop } = this.manifest, eyeCrop = this.eyeManifest.crop, browCrop = this.eyeManifest.brows.crop;
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'copy'; ctx.drawImage(this.head, 0, 0);
     ctx.globalCompositeOperation = 'lighter';
@@ -59,8 +63,9 @@ export class MouthRenderer {
     for (const [id, weight] of mouth) { ctx.globalAlpha = weight / total; ctx.drawImage(this.layers.get(id)!, crop.x, crop.y); }
     ctx.globalAlpha = 1 - brow; if (brow < 1) ctx.drawImage(this.browLayers[0], browCrop.x, browCrop.y);
     ctx.globalAlpha = brow; if (brow > 0) ctx.drawImage(this.browLayers[1], browCrop.x, browCrop.y);
+    const eyeTotal = eyes.reduce((sum, [, weight]) => sum + weight, 0) || 1;
+    for (const [index, weight] of eyes) { ctx.globalAlpha = weight / eyeTotal; ctx.drawImage(this.eyeLayers[index], eyeCrop.x, eyeCrop.y); }
     ctx.globalAlpha = 1;
-    ctx.drawImage(this.eyeLayers[Math.max(0, Math.min(this.eyeLayers.length - 1, face.eye - 1))], eyeCrop.x, eyeCrop.y);
   }
   /** Dönüş hissi: yüz dikey şeritlerle yeniden çizilir, ortası kenarlarından fazla kayar. Şerit sınırları tam piksele
    *  oturtulur (ara tuvalde dönme yok), böylece şeritler arasında çizgi oluşmaz. */
@@ -76,6 +81,19 @@ export class MouthRenderer {
     }
     return this.turned;
   }
+  /** Öne/arkaya eğilme hissi: yüz yatay şeritlerle yeniden çizilir; yüzün ortası (göz, burun, ağız) saç tepesinden ve çeneden fazla kayar. */
+  private nod(source: HTMLCanvasElement, pitch: number) {
+    const { canvas: { width, height } } = this.manifest, ctx = this.nodded.getContext('2d')!;
+    const top = Math.max(0, PITCH_CENTRE - PITCH_HALF_HEIGHT), bottom = Math.min(height, PITCH_CENTRE + PITCH_HALF_HEIGHT), step = (bottom - top) / PITCH_STRIPS;
+    const shifted = (y: number) => Math.round(y + pitch * Math.cos(Math.PI / 2 * Math.max(-1, Math.min(1, (y - PITCH_CENTRE) / PITCH_HALF_HEIGHT))) ** 2);
+    ctx.globalCompositeOperation = 'copy'; ctx.drawImage(source, 0, 0); ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, top, width, bottom - top);
+    for (let i = 0; i < PITCH_STRIPS; i++) {
+      const y0 = top + i * step, d0 = shifted(y0), d1 = shifted(y0 + step);
+      ctx.drawImage(source, 0, y0, width, step, 0, d0, width, d1 - d0);
+    }
+    return this.nodded;
+  }
   render(ctx: CanvasRenderingContext2D, face: Face, pose: HeadPose = REST_POSE) {
     const { canvas: { width, height }, pivot } = this.manifest;
     this.compose(face);
@@ -87,7 +105,8 @@ export class MouthRenderer {
     const angle = pose.rotate * Math.PI / 180, cos = Math.cos(angle), sin = Math.sin(angle);
     const px = pivot.x + pose.x, py = pivot.y + pose.y - lift;
     ctx.setTransform(cos, sin, -sin, cos, px - cos * pivot.x + sin * pivot.y, py - sin * pivot.x - cos * pivot.y);
-    ctx.drawImage(Math.abs(pose.yaw) < 0.05 ? this.face : this.turn(pose.yaw), 0, 0);
+    const turned = Math.abs(pose.yaw) < 0.05 ? this.face : this.turn(pose.yaw);
+    ctx.drawImage(Math.abs(pose.pitch) < 0.5 ? turned : this.nod(turned, pose.pitch), 0, 0);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 }
