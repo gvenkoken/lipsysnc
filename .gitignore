@@ -34,3 +34,8 @@ viseme_analysis/out*/render/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# avatar_rig: ara çıktılar ve adım önizlemeleri (betiklerle yeniden üretilir); indirilen bölge modeli
+avatar_rig/work/
+avatar_rig/preview/a0*
+viseme_analysis/models/selfie_multiclass_256x256.tflite

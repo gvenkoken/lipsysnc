@@ -12,6 +12,7 @@ lipsysnc/
   rag/                      Bilgi tabanı belgeleri (pmi-rag-dummy/) ve RAG prompt metinleri (rag-prompt.md)
   scripts/                  Tarayıcı QA betikleri, varlık hazırlama, birlikte başlatma (dev.mjs)
   viseme_analysis/          Video avatar varlıklarını üreten analiz hattı
+  avatar_rig/               Özel avatar: portreyi katmanlara ayırma ve ağız/göz karelerini üretme
   artifacts/                QA raporları ve ekran görüntüleri (Git dışında)
 ```
 
@@ -181,9 +182,10 @@ Kaynaklar: [Google Cloud başlangıç](https://docs.cloud.google.com/gemini-ente
 
 ## AvatarLab'dan taşınan çalışma
 
-- Aynı **1122 × 1117 px** sabit portre.
-- **5 ana + 7 ara ağız** katmanı: aynı x480/y520 koordinatı, aynı **184 × 104 px** maske.
-- **7 göz** katmanı: x414/y344, **324 × 76 px**; seyrek kırpma 7–11 saniye, bakış değişimi 16–24 saniye.
+- **1122 × 1117 px** sabit tuval; portre `inputs/portrait.png` dosyasından, siyah zemine oturtulur.
+- Portre önce katmanlara ayrılır (`avatar_rig/layers/`), ağız ve göz kareleri bu katmanlardan üretilir (`npm run assets`).
+- **5 ana + 7 ara ağız** katmanı: x381/y575, **363 × 300 px** ortak maske (dudaklar ve çene birlikte hareket eder).
+- **7 göz** katmanı: x415/y396, **295 × 69 px**; seyrek kırpma 7–11 saniye, bakış değişimi 16–24 saniye.
 - Her anda tek ağız ve tek göz katmanı çizilir. 84 birleşimin tamamında maskeler dışında sıfır piksel fark doğrulanır.
 - Türkçe metin seslendirmesi, kelime sınırları ve tahmini harf süreleriyle eşlenir. Ara kareler harf süresine sığar; sesin arkasında animasyon kuyruğu oluşmaz.
 - Ses kaydı oynatımındaki eşleme Web Audio genlik analizidir; fonem tanıma veya konuşmayı yazıya çevirme değildir.
@@ -230,7 +232,7 @@ web/public/gemini-pcm-worklet.js  Mikrofonu 16kHz PCM'e dönüştüren AudioWork
 web/vite.config.ts                /api isteklerini (WebSocket dahil) backend'e aktaran Vite proxy'si
 web/public/mouth-rig/             On iki ağız PNG'si, maske ve manifest
 web/public/eye-rig/               Yedi göz PNG'si ve birleşik base
-scripts/prepare-*.ps1             Özgün kaynaklardan katmanları yeniden çıkarma
+avatar_rig/scripts/               Portreyi katmanlara ayırma ve ağız/göz karelerini üretme
 web/tests/                        Avatar zamanlaması, mikrofon yaşam döngüsü ve istemci testleri
 scripts/browser-qa.mjs            Arayüz, gerçek medya API'leri ve piksel kontrolü
 backend/tests/                    Sunucu, anahtar/origin sınırları, RAG ve Synthesia worker testleri
