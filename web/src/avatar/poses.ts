@@ -78,6 +78,7 @@ export class MouthQuantizer {
   }
 }
 
+export const SMILE_OFFSET = 300;                             // gülümseyen ağız: açıklık kimliği + 300
 export const SMILE_FRAME = 301;
 export const frameShape = (frame: number): MouthShape => frame >= 200 && frame < 300 ? 1 : frame >= 100 && frame < 200 ? -1 : 0;
 /** Sürekli ağız durumu -> karıştırılacak kareler ve ağırlıkları (toplam 1). Kareler arası geçiş böylece sıçramasız olur. */
@@ -87,12 +88,12 @@ export function mouthMix(position: number, shape: number, smile = 0): [number, n
   const b = MOUTH_POSES[upper], a = MOUTH_POSES[Math.max(0, upper - 1)];
   const f = b.position > a.position ? (at - a.position) / (b.position - a.position) : 1;
   const add = (id: number, weight: number) => { if (weight > 0) mix.set(id, (mix.get(id) ?? 0) + weight); };
+  const grin = Math.max(0, Math.min(1, smile));                // gülümseme nötr payı alır; yuvarlak/yayvan şekil aynen kalır
   for (const [pose, weight] of [[a, 1 - f], [b, f]] as const) {
-    add(pose.id, weight * (1 - Math.abs(s)));
+    add(pose.id, weight * (1 - Math.abs(s)) * (1 - grin));
+    add(pose.id + SMILE_OFFSET, weight * (1 - Math.abs(s)) * grin);
     add(shapedFrame(pose.id, s < 0 ? -1 : 1), weight * Math.abs(s));
   }
-  const closed = mix.get(1) ?? 0, grin = Math.max(0, Math.min(1, smile)) * closed;      // gülümseme yalnızca kapalı ağızda
-  if (grin > 0) { mix.set(1, closed - grin); add(SMILE_FRAME, grin); }
   const kept = [...mix].filter(([, weight]) => weight > 0.004), total = kept.reduce((sum, [, weight]) => sum + weight, 0);
   return kept.map(([id, weight]) => [id, weight / total]);
 }

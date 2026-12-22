@@ -185,7 +185,7 @@ Kaynaklar: [Google Cloud başlangıç](https://docs.cloud.google.com/gemini-ente
 - **1122 × 1117 px** sabit tuval; portre `inputs/portrait.png` dosyasından gelir. Tuval saydamdır, stüdyo zeminini sahne (CSS) verir.
 - Portre önce katmanlara ayrılır (`avatar_rig/layers/`), ağız ve göz kareleri bu katmanlardan üretilir (`npm run assets`).
 - Baş ve gövde ayrı katmandır; baş boyun ekseninde hafifçe oynar ve döner (nefes, salınım, konuşurken vurgu, dinlerken onaylama, söze girmeden kısa nefes).
-- **5 ana + 7 ara ağız** açıklığı, her biri **nötr / yuvarlak (o, u) / yayvan (e, i)** şekliyle, artı dinlerken kullanılan hafif gülümseme: 35 katman, x381/y575, **363 × 300 px** ortak maske. Kareler arasında sıçranmaz; komşu kareler ağırlıklı karıştırılır.
+- **5 ana + 7 ara ağız** açıklığı, her biri **nötr / yuvarlak (o, u) / yayvan (e, i)** şekliyle, artı her açıklığın **gülümseyen** hâli (dinlerken ve konuşurken hafifçe karışır): 46 katman, x381/y575, **363 × 300 px** ortak maske. Kareler arasında sıçranmaz; komşu kareler ağırlıklı karıştırılır.
 - **10 göz** katmanı (kırpma, üç büyük ve üç küçük bakış): x415/y396, **295 × 69 px**; kırpma 2,6–5,2 saniyede bir, küçük bakış sıçramaları 2–5 saniyede bir, büyük bakış 16–24 saniyede bir.
 - **Kaş** katmanı (nötr / kalkık): vurguda kısa süre kalkar, düşünürken hafif kalkık durur.
 - Her anda tek ağız ve tek göz katmanı çizilir; üretim sırasında uygulama çizimi kayıpsız kareyle karşılaştırılır (maskelerde en fazla 2/255 fark).
@@ -232,7 +232,7 @@ backend/src/synthesia-agent.ts    OpenAI Realtime + Synthesia avatar ses/video k
 backend/src/gemini.ts             Sunucuda Google Cloud OAuth ve Gemini Live bağlantısı
 web/public/gemini-pcm-worklet.js  Mikrofonu 16kHz PCM'e dönüştüren AudioWorklet
 web/vite.config.ts                /api isteklerini (WebSocket dahil) backend'e aktaran Vite proxy'si
-web/public/mouth-rig/             Gövde, baş, 35 ağız katmanı (12 açıklık × nötr/yuvarlak/yayvan + gülümseme) ve manifest
+web/public/mouth-rig/             Gövde, baş, 46 ağız katmanı (12 açıklık × nötr/gülümseme, 11 açıklık × yuvarlak/yayvan) ve manifest
 web/public/eye-rig/               On göz katmanı, iki kaş katmanı ve manifest
 web/src/avatar/spectral.ts        Sesin frekans içeriğinden ağız açıklığı ve şekli
 web/src/avatar/head.ts            Baş hareketi ve nefes

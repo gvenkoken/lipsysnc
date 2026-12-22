@@ -55,15 +55,6 @@
       "insideChangedPixels": 0
     },
     {
-      "id": 301,
-      "shape": "smile",
-      "file": "mouth-301.webp",
-      "width": 363,
-      "height": 300,
-      "outsideMaskChangedPixels": 0,
-      "insideChangedPixels": 40660
-    },
-    {
       "id": 6,
       "shape": "neutral",
       "file": "mouth-06.webp",
@@ -359,6 +350,114 @@
       "height": 300,
       "outsideMaskChangedPixels": 0,
       "insideChangedPixels": 46908
+    },
+    {
+      "id": 301,
+      "shape": "smile",
+      "file": "mouth-301.webp",
+      "width": 363,
+      "height": 300,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 42805
+    },
+    {
+      "id": 306,
+      "shape": "smile",
+      "file": "mouth-306.webp",
+      "width": 363,
+      "height": 300,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 43935
+    },
+    {
+      "id": 307,
+      "shape": "smile",
+      "file": "mouth-307.webp",
+      "width": 363,
+      "height": 300,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 44286
+    },
+    {
+      "id": 302,
+      "shape": "smile",
+      "file": "mouth-302.webp",
+      "width": 363,
+      "height": 300,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 44557
+    },
+    {
+      "id": 308,
+      "shape": "smile",
+      "file": "mouth-308.webp",
+      "width": 363,
+      "height": 300,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 44977
+    },
+    {
+      "id": 303,
+      "shape": "smile",
+      "file": "mouth-303.webp",
+      "width": 363,
+      "height": 300,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 45447
+    },
+    {
+      "id": 309,
+      "shape": "smile",
+      "file": "mouth-309.webp",
+      "width": 363,
+      "height": 300,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 45743
+    },
+    {
+      "id": 310,
+      "shape": "smile",
+      "file": "mouth-310.webp",
+      "width": 363,
+      "height": 300,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 46066
+    },
+    {
+      "id": 304,
+      "shape": "smile",
+      "file": "mouth-304.webp",
+      "width": 363,
+      "height": 300,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 46372
+    },
+    {
+      "id": 311,
+      "shape": "smile",
+      "file": "mouth-311.webp",
+      "width": 363,
+      "height": 300,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 46693
+    },
+    {
+      "id": 312,
+      "shape": "smile",
+      "file": "mouth-312.webp",
+      "width": 363,
+      "height": 300,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 47005
+    },
+    {
+      "id": 305,
+      "shape": "smile",
+      "file": "mouth-305.webp",
+      "width": 363,
+      "height": 300,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 47330
     }
   ]
 }

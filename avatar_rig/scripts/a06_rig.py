@@ -145,22 +145,19 @@ def reshape(img, k):
     return cv2.remap(img, (M_CX + (xx - M_CX) * (1 + k * shape_win)).astype(np.float32), yy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
 
-def mouth_frame(gap, k=0.0):
-    """Baş karesi döner: (alfa ile çarpılmış renk, alfa)."""
+SMILE_OFFSET, SMILE_LIFT, SMILE_K = 300, 7.5, -0.09                   # gülümseme: ağız köşeleri yukarı (px) ve hafifçe dışa
+
+
+def mouth_frame(gap, k=0.0, lift=0.0):
+    """Baş karesi döner: (alfa ile çarpılmış renk, alfa). lift>0: köşeler yukarı kalkar (gülümseme)."""
     rgb, alpha = mouth_open(gap)
+    if lift:
+        corner = np.exp(-0.5 * ((np.abs(xx - mcx) - mhw) / 34) ** 2) * np.exp(-0.5 * ((yy - line[np.clip(xx.astype(int), 0, W - 1)]) / 30) ** 2)
+        map_y = (yy + lift * corner * mouth_win).astype(np.float32)
+        rgb = cv2.remap(rgb, xx, map_y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+        alpha = cv2.remap(alpha, xx, map_y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     rgb, alpha = np.clip(reshape(rgb, k), 0, 255), np.clip(reshape(alpha, k), 0, 1)
     keep = (mouth_alpha < 1) & (mouth_win <= 0) & (shape_win <= 0)     # maske dışı ve kenar bandı birebir referans
-    return np.where(keep[..., None], REF, rgb), np.where(keep, HEAD_A, alpha)
-
-
-def smile_frame(lift=3.2, k=-0.05):
-    """Kapalı ağız, köşeler hafif yukarı ve dışa: dinlerken yumuşak ifade."""
-    corner = np.exp(-0.5 * ((np.abs(xx - mcx) - mhw) / 34) ** 2) * np.exp(-0.5 * ((yy - line[np.clip(xx.astype(int), 0, W - 1)]) / 30) ** 2)
-    map_y = (yy + lift * corner * mouth_win).astype(np.float32)
-    rgb = np.clip(cv2.remap(REF, xx, map_y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE), 0, 255)
-    alpha = np.clip(cv2.remap(HEAD_A, xx, map_y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE), 0, 1)
-    rgb, alpha = np.clip(reshape(rgb, k), 0, 255), np.clip(reshape(alpha, k), 0, 1)
-    keep = (mouth_alpha < 1) & (mouth_win <= 0) & (shape_win <= 0)
     return np.where(keep[..., None], REF, rgb), np.where(keep, HEAD_A, alpha)
 
 
@@ -400,8 +397,8 @@ for name, (offset, k, gain) in SHAPES.items():
             continue                                                    # kapalı ağzın tek şekli var
         mouth_frames.append((fid + offset, *mouth_frame(gain * G_MAX * (POS[fid] / 4) ** 1.12, k)))
         shape_of[fid + offset] = name
-        if name == "neutral" and fid == 1:
-            mouth_frames.append((301, *smile_frame())); shape_of[301] = "smile"
+for fid in OPENING:                                                     # gülümseyen ağız: kapalıdan en açığa
+    mouth_frames.append((fid + SMILE_OFFSET, *mouth_frame(1.04 * G_MAX * (POS[fid] / 4) ** 1.12, SMILE_K, SMILE_LIFT))); shape_of[fid + SMILE_OFFSET] = "smile"
 eye_frames = [(i + 1, fn(), HEAD_A) for i, (_, fn) in enumerate(EYE_FRAMES)]
 brow_frames = [(1, REF.copy(), HEAD_A), (2, brows_raised(BROW_RAISE), HEAD_A)]
 b_alpha_c = to_canvas(brow_alpha)
@@ -486,6 +483,7 @@ save_png(PREVIEW / "rig_mouths.png", np.vstack([np.hstack(tiles[i:i + 4]) for i 
 rows = []
 for name, (offset, k, gain) in SHAPES.items():
     rows.append(np.hstack([tag(render(i + offset, 1)[my0:my0 + 230, mx0:mx0 + 300], f"{name} {i + offset}") for i in (2, 3, 4, 5)]))
+rows.append(np.hstack([tag(render(i + SMILE_OFFSET, 1)[my0:my0 + 230, mx0:mx0 + 300], f"smile {i + SMILE_OFFSET}") for i in (2, 3, 4, 5)]))
 save_png(PREVIEW / "rig_shapes.png", np.vstack(rows))
 ex0, ey0 = e_crop["x"] - 20, e_crop["y"] - 40
 names = ["duz", "hafif kapali", "yarim kapali", "kapali", "saga", "sola", "yukari"]

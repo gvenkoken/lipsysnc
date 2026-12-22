@@ -43,7 +43,9 @@ export default function Avatar({ frame, mode }: { frame: number; mode: AvatarMod
       const ease = (ms: number) => lively ? 1 - Math.exp(-dt / ms) : 1;
       position += (goal - position) * ease(goal > position ? 26 : 34);
       shape += (frameShape(mouth.current) - shape) * ease(60);
-      smile += ((lively && mode === 'listening' ? 1 : 0) - smile) * ease(450);              // dinlerken yumuşak ifade
+      // Dinlerken yumuşak ifade; konuşurken hafif, yavaşça değişen gülümseme
+      const smileGoal = !lively ? 0 : mode === 'listening' ? 0.7 : mode === 'speaking' ? 0.5 + 0.2 * Math.sin(now / 2300) + 0.1 * Math.sin(now / 870) : 0;
+      smile += (smileGoal - smile) * ease(450);
       if (Math.abs(goal - position) < 0.01) position = goal;
       const mix = mouthMix(position, shape, smile);
       const eyes = eyeMix(eyeFrame, motion.closure);

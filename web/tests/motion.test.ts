@@ -81,9 +81,10 @@ test('mouth frames blend continuously: weights sum to one and neighbours cross-f
   const half = new Map(mouthMix(1.25, 0)); assert.ok(Math.abs(half.get(2)! - 0.5) < 1e-9 && Math.abs(half.get(8)! - 0.5) < 1e-9);
   const shaped = new Map(mouthMix(2, 0.5)); assert.ok(Math.abs(shaped.get(3)! - 0.5) < 1e-9 && Math.abs(shaped.get(203)! - 0.5) < 1e-9);
   for (let p = 0; p <= 4; p += 0.07) for (const s of [-1, -0.4, 0, 0.3, 1]) for (const smile of [0, 0.6]) {
-    const mix = mouthMix(p, s, smile); assert.ok(Math.abs(sum(mix) - 1) < 1e-9 && mix.length <= 5 && mix.every(([, weight]) => weight > 0));
+    const mix = mouthMix(p, s, smile); assert.ok(Math.abs(sum(mix) - 1) < 1e-9 && mix.length <= 6 && mix.every(([, weight]) => weight > 0));
   }
   assert.deepEqual(mouthMix(0, 0, 1), [[301, 1]]);                 // kapalı ağız + gülümseme
-  assert.ok(!mouthMix(2, 0, 1).some(([id]) => id === 301));        // konuşurken gülümseme karesi kullanılmaz
-  assert.equal(frameShape(104), -1); assert.equal(frameShape(204), 1); assert.equal(frameShape(4), 0); assert.equal(frameShape(301), 0);
+  assert.deepEqual(mouthMix(2, 0, 1), [[303, 1]]);                 // açık ağız da gülümser
+  const talk = new Map(mouthMix(2, -0.5, 0.5)); assert.ok(Math.abs(talk.get(103)! - 0.5) < 1e-9 && Math.abs(talk.get(3)! - 0.25) < 1e-9 && Math.abs(talk.get(303)! - 0.25) < 1e-9);   // yuvarlak şekil gülümsemeyle azalmaz
+  assert.equal(frameShape(104), -1); assert.equal(frameShape(204), 1); assert.equal(frameShape(4), 0); assert.equal(frameShape(305), 0);
 });
