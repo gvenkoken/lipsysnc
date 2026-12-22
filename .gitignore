@@ -1,12 +1,36 @@
+# Bağımlılıklar ve derleme çıktıları
 node_modules/
 dist/
+*.tsbuildinfo
+.vite/
+coverage/
+
+# QA çıktıları, geçici dosyalar, günlükler
 artifacts/
 .tmp/
 *.log
+
+# Ortam değişkenleri (anahtarlar yalnızca backend/.env.local içinde)
 .env
 .env.*
 !.env.example
+
+# Önbellekler
+.cache/
+
+# Python (viseme_analysis)
 .venv/
 __pycache__/
 *.pyc
-.cache/
+
+# viseme_analysis: tek seferlik inceleme, yedek ve render çıktıları
+viseme_analysis/review_*/
+viseme_analysis/out*/render/
+*_backup/
+
+# Editör ve işletim sistemi
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
