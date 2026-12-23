@@ -10,7 +10,7 @@
 >
 > **Yükleme:** `scp -i <anahtar.pem> server/live_server.py azureuser@<vm>:audit/live/`, ardından `~/audit/live/run_live.sh stop && ~/audit/live/run_live.sh start`. `run_live.sh` Windows'tan kopyalanırsa satır sonu için `sed -i 's/\r$//' run_live.sh`.
 
-Bir web projesinden kullanılabilen canlı avatar. Web projesi ses gönderir (ör. TTS'in ürettiği cümleler); servis, dudak senkronlu videoyu ve aynı sesi tek bir akış olarak geri gönderir. Konuşma yokken avatar, altlık videonun döngüsünde bekler; akış kesilmez.
+Bir web projesinden kullanılabilen canlı avatar. Web projesi ses gönderir (TTS'in ürettiği cümleler ya da gerçek zamanlı bir modelin akan sesi); servis, dudak senkronlu videoyu ve aynı sesi tek bir akış olarak geri gönderir. Konuşma yokken avatar, altlık videonun döngüsünde bekler; akış kesilmez.
 
 ```text
 web projesi ──PCM16 ses + flush/interrupt──▶  WebSocket /ws  (Azure T4 VM, ~/audit/live)
@@ -55,7 +55,7 @@ Güncelleme: `server/*` → `~/audit/live/`, `web/*` → `~/audit/live/web/` (sc
 | Yön | Mesaj | Anlamı |
 |---|---|---|
 | istemci → | ikili | PCM16 LE mono ses, `sr` hızında. Açık konuşmaya eklenir; açık konuşma yoksa yenisi başlar |
-| istemci → | `{"type":"flush"}` | Konuşmanın sonu (ör. bir TTS cümlesi). Sıradaki konuşma boşluksuz arkasından oynar |
+| istemci → | `{"type":"flush"}` | Konuşmanın sonu (bir TTS cümlesi ya da akan bir yanıtın bitişi). Sıradaki konuşma boşluksuz arkasından oynar |
 | istemci → | `{"type":"interrupt"}` | Söz kesme: sıradaki her şey atılır, avatar boşta döngüsüne döner |
 | → istemci | `{"type":"init", mime, width, height, fps, sample_rate}` | Ardından gelen ilk ikili mesaj MP4 init segmentidir |
 | → istemci | ikili | `moof+mdat` parçaları (~80 ms) |

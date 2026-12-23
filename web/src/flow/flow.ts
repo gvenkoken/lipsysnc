@@ -10,10 +10,11 @@ export type FlowEdge = { from: string; to: string; label: string };
  *  litellm: sağlayıcıya LiteLLM üzerinden erişilebilir (docs.litellm.ai, 13 Kasım 2026). */
 export type FlowOption = { value: string; label: string; detail: string; wired: boolean; mode?: Mode; litellm?: boolean };
 export type Choices = Record<Exclude<Role, 'avatar'>, string>;
-/** Her avatar türünün kendi zinciri vardır: Custom için ayrı, Synthesia için ayrı seçim tutulur. Musetalk, Custom'ın zincirini kullanır. */
-export type ChoiceState = { video: Choices; synthesia: Choices; local: Choices };
+/** Her avatar türünün kendi zinciri vardır: Custom, Synthesia, Çizim avatar ve Musetalk için ayrı seçim tutulur. */
+export type ChoiceState = { video: Choices; synthesia: Choices; local: Choices; musetalk: Choices };
+const STATE_KEYS = ['video', 'synthesia', 'local', 'musetalk'] as const;
 /** Uygulamadaki bağlantısı OpenAI Realtime ile kurulu olan avatarlar: zincir seçilebilir ama yalnızca Realtime bağlı. */
-const REALTIME_MODES: Mode[] = ['synthesia', 'local'];
+const REALTIME_MODES: Mode[] = ['synthesia', 'local', 'musetalk'];
 
 export const NODE = { width: 172, height: 86 };
 export const BOARD = { width: 1140, height: 190 };
@@ -39,7 +40,7 @@ export const OPTIONS: Record<Role, FlowOption[]> = {
     { value: 'gemini', label: 'Gemini', detail: 'Live · sesten sese', wired: true, mode: 'gemini' },
     { value: 'synthesia', label: 'Synthesia', detail: 'Canlı avatar', wired: true, mode: 'synthesia' },
     { value: 'realtime', label: 'Çizim avatar', detail: 'Tarayıcıda çizilir', wired: true, mode: 'local' },
-    // Kendi GPU sunucumuz (MuseTalk 1.5 + TensorRT, Azure T4). Zinciri Custom ile aynı: OpenAI STT → LLM → TTS.
+    // Kendi GPU sunucumuz (MuseTalk 1.5 + TensorRT, Azure T4). Yanıt sesi OpenAI Realtime'dan gelir ve doğrudan avatara akar.
     { value: 'musetalk', label: 'Musetalk avatar', detail: 'Kendi GPU sunucumuz', wired: true, mode: 'musetalk' },
   ],
   stt: [
@@ -63,15 +64,15 @@ export const OPTIONS: Record<Role, FlowOption[]> = {
 };
 
 export const DEFAULT_CHOICES: Choices = { stt: 'openai', llm: 'openai', tts: 'openai' };
-/** Synthesia bağlantısı uygulamada OpenAI Realtime (sesten sese) ile kurulu: üç adım tek serviste. */
+/** Synthesia, Çizim avatar ve Musetalk bağlantısı uygulamada OpenAI Realtime (sesten sese) ile kurulu: üç adım tek serviste. */
 export const REALTIME = 'realtime';
 export const REALTIME_OPTION: FlowOption = { value: REALTIME, label: 'OpenAI Realtime', detail: 'Sesten sese', wired: true, litellm: true };
-export const DEFAULT_STATE: ChoiceState = { video: DEFAULT_CHOICES, synthesia: { stt: REALTIME, llm: REALTIME, tts: REALTIME }, local: { stt: REALTIME, llm: REALTIME, tts: REALTIME } };
+export const DEFAULT_STATE: ChoiceState = { video: DEFAULT_CHOICES, synthesia: { stt: REALTIME, llm: REALTIME, tts: REALTIME }, local: { stt: REALTIME, llm: REALTIME, tts: REALTIME }, musetalk: { stt: REALTIME, llm: REALTIME, tts: REALTIME } };
 export const CHOICES_KEY = 'pmi-flow.choices.v2';
 
-/** Bu avatar türünde bir adım için seçilebilecekler. Realtime, Synthesia ve Çizim avatar zincirinde sunulur. */
+/** Bu avatar türünde bir adım için seçilebilecekler. Realtime; Synthesia, Çizim avatar ve Musetalk zincirinde sunulur. */
 export const optionsFor = (role: Role, mode: Mode): FlowOption[] => role !== 'avatar' && REALTIME_MODES.includes(mode) ? [REALTIME_OPTION, ...OPTIONS[role]] : OPTIONS[role];
-const stateKey = (mode: Mode): keyof ChoiceState => mode === 'synthesia' ? 'synthesia' : mode === 'local' ? 'local' : 'video';
+const stateKey = (mode: Mode): keyof ChoiceState => mode === 'synthesia' || mode === 'local' || mode === 'musetalk' ? mode : 'video';
 export const choicesFor = (mode: Mode, state: ChoiceState): Choices => state[stateKey(mode)];
 
 /** Seçimi uygular. Realtime üç adımı birlikte kapsar: biri seçilince hepsi Realtime olur,
@@ -93,10 +94,10 @@ export function chatReady(mode: Mode, state: ChoiceState): boolean {
 }
 
 export function parseState(raw: string | null): ChoiceState {
-  const result: ChoiceState = { video: { ...DEFAULT_STATE.video }, synthesia: { ...DEFAULT_STATE.synthesia }, local: { ...DEFAULT_STATE.local } };
+  const result: ChoiceState = { video: { ...DEFAULT_STATE.video }, synthesia: { ...DEFAULT_STATE.synthesia }, local: { ...DEFAULT_STATE.local }, musetalk: { ...DEFAULT_STATE.musetalk } };
   try {
     const value = JSON.parse(raw ?? 'null') as Record<string, Record<string, unknown>> | null;
-    for (const key of ['video', 'synthesia', 'local'] as const) {
+    for (const key of STATE_KEYS) {
       const saved = value?.[key];
       if (!saved || typeof saved !== 'object') continue;
       for (const role of ['stt', 'llm', 'tts'] as const) if (optionsFor(role, key).some(option => option.value === saved[role])) result[key][role] = saved[role] as string;
@@ -117,7 +118,7 @@ export const avatarOption = (mode: Mode) => mode === 'video' ? CUSTOM_OPTION : O
 export const isIntegrated = (mode: Mode) => mode === 'gemini';
 
 /** Seçenek bu avatarla uygulamada gerçekten çalışıyor mu? Custom zincirinde yalnızca OpenAI,
- *  Synthesia ve Çizim avatar zincirinde yalnızca OpenAI Realtime bağlı. */
+ *  Synthesia, Çizim avatar ve Musetalk zincirinde yalnızca OpenAI Realtime bağlı. */
 export const isWired = (role: Role, option: FlowOption, mode: Mode) => role === 'avatar' ? option.wired : REALTIME_MODES.includes(mode) ? option.value === REALTIME : option.wired;
 
 /** Düğümde gösterilecek seçim. locked: avatar servisine dahil olduğu için değiştirilemez. */

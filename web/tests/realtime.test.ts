@@ -89,3 +89,37 @@ test('interrupting a response cancels generation and unplayed WebRTC audio', asy
     channel.event({ type: 'error', error: { code: 'response_cancel_not_active' } }); assert.deepEqual(t.errors,[]);
   } finally { t.restore(); }
 });
+
+test('a session can start without a microphone and attach one later; output events are reported', async () => {
+  let requested = 0;
+  const mic = { stopped: false, enabled: true, stop() { this.stopped = true; } };
+  const t = setup(async () => { requested++; return { getTracks: () => [mic], getAudioTracks: () => [mic] }; });
+  const replaced: unknown[] = [], transceivers: unknown[] = [];
+  const peer = Peer.prototype as unknown as { addTransceiver?: (kind: string, init: object) => unknown };
+  peer.addTransceiver = (kind, init) => { transceivers.push([kind, init]); return { sender: { replaceTrack: async (track: unknown) => { replaced.push(track); } } }; };
+  const output: string[] = [];
+  (t.conversation as unknown as { callbacks: { onOutput: (event: string) => void } }).callbacks.onOutput = event => output.push(event);
+  try {
+    await t.conversation.start({ microphone: false });
+    assert.equal(requested, 0, 'no permission prompt for typed use'); assert.deepEqual(transceivers, [['audio', { direction: 'sendrecv' }]]);
+    assert.equal(t.states.at(-1), 'connected'); assert.ok(t.conversation.sendText('Merhaba'));
+    const channel = Peer.latest.channel;
+    for (const type of ['output_audio_buffer.started', 'output_audio_buffer.stopped', 'output_audio_buffer.started', 'output_audio_buffer.cleared', 'input_audio_buffer.speech_started']) channel.event({ type });
+    assert.deepEqual(output, ['started', 'stopped', 'started', 'cleared', 'cleared']);
+    assert.equal(await t.conversation.microphone(false), true); assert.equal(requested, 0);
+    assert.equal(await t.conversation.microphone(true), true); assert.equal(requested, 1); assert.deepEqual(replaced, [mic]);
+    assert.equal(await t.conversation.microphone(false), true); assert.equal(mic.enabled, false);
+    assert.equal(await t.conversation.microphone(true), true); assert.equal(mic.enabled, true); assert.equal(requested, 1, 'the same microphone is reused');
+    t.conversation.stop(); assert.equal(mic.stopped, true); assert.equal(await t.conversation.microphone(true), false);
+  } finally { delete peer.addTransceiver; t.restore(); }
+});
+
+test('a denied microphone leaves the microphone-less session running', async () => {
+  const t = setup(async () => { throw new DOMException('denied', 'NotAllowedError'); });
+  const peer = Peer.prototype as unknown as { addTransceiver?: () => unknown };
+  peer.addTransceiver = () => ({ sender: { replaceTrack: async () => {} } });
+  try {
+    await t.conversation.start({ microphone: false });
+    assert.equal(await t.conversation.microphone(true), false); assert.match(t.errors[0], /Mikrofon izni/); assert.equal(t.states.at(-1), 'connected');
+  } finally { delete peer.addTransceiver; t.restore(); }
+});

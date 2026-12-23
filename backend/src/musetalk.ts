@@ -1,5 +1,6 @@
 // Musetalk avatar: kendi GPU sunucumuzdaki (Azure T4) MuseTalk canlı avatar servisine WebSocket aktarımı.
-// Tarayıcı TTS sesini (PCM16) gönderir; servis dudak senkronlu videoyu, sesi içine gömülü fMP4 olarak geri yollar.
+// Tarayıcı yanıt sesini (OpenAI gerçek zamanlı modelinden yakalanan PCM16) gönderir; servis dudak senkronlu videoyu,
+// sesi içine gömülü fMP4 olarak geri yollar. Bağlantı koparsa tarayıcı kendiliğinden yeniden bağlanır.
 // Servis adresi yalnızca backend'de durur (MUSETALK_URL); tarayıcı yalnızca /api/musetalk/live adresini bilir.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { EventEmitter } from 'node:events';
@@ -91,15 +92,15 @@ export function createMuseTalkHandler(options: Options) {
       if (ended) return;
       if (binary) {
         const bytes = Buffer.from(data as Buffer);
-        if (client.bufferedAmount + bytes.length > MAX_VIDEO_BUFFER) { fail('backpressure', 'Musetalk video bağlantısı yavaşladı. Sohbeti kapatıp yeniden açın.'); return; }
+        if (client.bufferedAmount + bytes.length > MAX_VIDEO_BUFFER) { fail('backpressure', 'Musetalk video bağlantısı yavaşladı.'); return; }
         if (client.readyState === WebSocket.OPEN) client.send(bytes, { binary: true });
         return;
       }
       const text = data.toString();
       if (client.readyState === WebSocket.OPEN) client.send(text);
     });
-    upstream.on('error', () => fail('connection', 'Musetalk sunucusuna ulaşılamadı. Sunucunun açık olduğunu ve SSH tünelini kontrol edin.'));
-    upstream.on('close', () => { if (!ended) fail('upstream_closed', 'Musetalk bağlantısı sona erdi. Sohbeti kapatıp yeniden açın.'); });
+    upstream.on('error', () => fail('connection', 'Musetalk sunucusuna ulaşılamıyor.'));
+    upstream.on('close', () => { if (!ended) fail('upstream_closed', 'Musetalk bağlantısı koptu.'); });
   });
 
   const attach = (server: EventEmitter) => {

@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { floatToPcm16, liveUrl, type MuseTalkClient, type UtteranceEvent } from '../src/musetalk/client.ts';
-import { MuseTalkPlayer, SilenceTrimmer } from '../src/musetalk/player.ts';
-import { chatReady, choicesFor, DEFAULT_STATE, selection } from '../src/flow/flow.ts';
+import { MuseTalkVoice, SpeechGate } from '../src/musetalk/voice.ts';
+import { applyChoice, chatReady, choicesFor, DEFAULT_STATE, parseState, selection } from '../src/flow/flow.ts';
 import { estimate, DEFAULT_USAGE } from '../src/flow/cost.ts';
 
 /** Sunucu yerine geçen istemci: gönderilenleri kaydeder, akış zamanını elle ilerletir. */
@@ -13,17 +13,16 @@ class FakeClient {
   sendPcm16(samples: Int16Array) { if (!this.ready) return false; this.sent.push(samples); return true; }
   flush() { this.commands.push('flush'); }
   interrupt() { this.commands.push('interrupt'); }
-  resume() {}
   at(t: number, done: () => void) { this.waits.push({ t, done }); this.advance(this.time); }
   advance(t: number) { this.time = t; const due = this.waits.filter(item => t >= item.t); this.waits = this.waits.filter(item => t < item.t); due.forEach(item => item.done()); }
   event(event: UtteranceEvent) { this.callbacks.onUtterance?.(event); }
+  get samples() { return this.sent.reduce((sum, part) => sum + part.length, 0); }
 }
-const audio = (seconds: number, rate = 24000) => {
-  const data = new Float32Array(Math.round(seconds * rate)).fill(.25);
-  return { sampleRate: rate, numberOfChannels: 1, duration: seconds, length: data.length, getChannelData: () => data } as unknown as AudioBuffer;
-};
-const setup = () => { const client = new FakeClient(); const player = new MuseTalkPlayer(client as unknown as MuseTalkClient); return { client, player }; };
-const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+const setup = () => { const client = new FakeClient(); const voice = new MuseTalkVoice(client as unknown as MuseTalkClient); const states: string[] = []; voice.onState = state => states.push(state); return { client, voice, states }; };
+// 20 ms'lik dilimler (24 kHz'de 480 örnek): model konuşurken sesli, aralarda sessiz.
+const loud = () => new Int16Array(480).fill(8000), hush = () => new Int16Array(480);
+const feed = (voice: MuseTalkVoice, parts: (() => Int16Array)[]) => { for (const part of parts) voice.feed(part()); };
+const times = (count: number, part: () => Int16Array) => Array.from({ length: count }, () => part);
 
 test('PCM16 dönüşümü taşmaları kırpar; bağlantı adresi sayfanın origin\'ini kullanır', () => {
   assert.deepEqual([...floatToPcm16(new Float32Array([0, 1, -1, 2, -2, .5]))], [0, 32767, -32768, 32767, -32768, 16383]);
@@ -31,91 +30,113 @@ test('PCM16 dönüşümü taşmaları kırpar; bağlantı adresi sayfanın origi
   assert.equal(liveUrl({ protocol: 'https:', host: 'demo.example' }, 16000), 'wss://demo.example/api/musetalk/live?sr=16000');
 });
 
-test('her cümle sırayla tek konuşma olarak gider; metin ağız ekranda oynamaya başlayınca görünür, söz video sonunda çözülür', async () => {
-  const { client, player } = setup();
-  const states: string[] = [], shown: string[] = []; let mouth = 0;
-  player.onState = state => states.push(state); player.onMouthStart = () => mouth++;
-  let firstDone = false, secondDone = false;
-  const first = player.play(audio(1), [], () => shown.push('bir')).then(() => { firstDone = true; });
-  const second = player.play(audio(.5), [], () => shown.push('iki')).then(() => { secondDone = true; });
-  await tick();
-  assert.equal(client.sent.length, 2); assert.equal(client.sent[0].length, 24000); assert.deepEqual(client.commands, ['flush', 'flush']);
-  assert.equal(player.speaking, true);
-  client.event({ id: 1, state: 'started', stream_t: 2 }); client.event({ id: 1, state: 'ended', stream_t: 3 });
-  client.event({ id: 2, state: 'started', stream_t: 3 }); client.event({ id: 2, state: 'ended', stream_t: 3.5 });
-  assert.deepEqual(shown, [], 'video henüz o ana gelmedi');
-  client.advance(2.04); assert.deepEqual(shown, ['bir']); assert.deepEqual(states, ['speaking']); assert.equal(mouth, 1);
-  client.advance(3.0); await tick(); assert.equal(firstDone, true); assert.deepEqual(shown, ['bir', 'iki']); assert.equal(secondDone, false);
-  client.advance(3.5); await Promise.all([first, second]);
-  assert.deepEqual(states, ['speaking', 'idle']); assert.equal(player.speaking, false);
+test('ses kapısı: yalnızca model konuşurken açılır, ilk heceyi kırpmaz, yanıt bitince kısa sessizlikte kapanır', () => {
+  const gate = new SpeechGate(24000, { preroll: 60, tail: 200, maxQuiet: 1200 });
+  assert.deepEqual(gate.push(loud()), { opened: false, closed: false }, 'yanıt başlamadan gelen ses gönderilmez');
+  gate.begin();
+  for (let i = 0; i < 10; i++) assert.equal(gate.push(hush()).audio, undefined, 'sessizlik konuşma açmaz');
+  const first = gate.push(loud());
+  assert.equal(first.opened, true); assert.equal(first.audio!.length, 3 * 480, '60 ms öncesiyle birlikte gider'); assert.equal(first.audio![2 * 480], 8000);
+  for (let i = 0; i < 30; i++) assert.equal(gate.push(hush()).closed, false, 'yanıt sürerken 0,6 sn\'lik durak konuşmayı bölmez');
+  assert.equal(gate.push(loud()).audio!.length, 480);
+  gate.end();
+  for (let i = 0; i < 9; i++) assert.equal(gate.push(hush()).closed, false);
+  assert.equal(gate.push(hush()).closed, true, '200 ms sessizlik: flush'); assert.equal(gate.active, false);
+  assert.deepEqual(gate.push(loud()), { opened: false, closed: false }, 'yanıt bittikten sonra yeni yanıta kadar kapalı');
+  // "Bitti" olayı gelmezse uzun sessizlik konuşmayı yine kapatır; yanıt sürüyorsa sıradaki ses yeni konuşma açar
+  gate.begin(); gate.push(loud());
+  for (let i = 0; i < 59; i++) assert.equal(gate.push(hush()).closed, false);
+  assert.equal(gate.push(hush()).closed, true); assert.equal(gate.push(loud()).opened, true);
+  gate.cut(); assert.equal(gate.active, false); assert.equal(gate.push(loud()).opened, false, 'söz kesildikten sonra yoldaki ses atılır');
 });
 
-test('söz kesme sunucu kuyruğunu boşaltır ve bekleyen sözleri çözer; sonraki konuşmanın numarası kaymaz', async () => {
-  const { client, player } = setup();
-  const pending = player.play(audio(1), []);
-  await tick(); player.stop(); await pending;
-  assert.deepEqual(client.commands, ['flush', 'interrupt']); assert.equal(player.speaking, false);
-  client.event({ id: 1, state: 'ended', stream_t: 1, interrupted: true }); // geç gelen olay yok sayılır
-  let shown = false; const next = player.play(audio(.2), [], () => { shown = true; });
-  await tick(); client.event({ id: 2, state: 'started', stream_t: 4 }); client.event({ id: 2, state: 'ended', stream_t: 4.2 });
-  client.advance(5); await next; assert.equal(shown, true);
-  player.stop(); assert.deepEqual(client.commands, ['flush', 'interrupt', 'flush'], 'boştayken kesme komutu gönderilmez');
+test('ses kapısı: uzun yanıt cümle arası duraklardan bölünür; kısa konuşma ve kısa durak bölünmez', () => {
+  const gate = new SpeechGate(24000, { splitAfter: 4000, splitPause: 240 });
+  gate.begin(); gate.push(loud());
+  for (let i = 0; i < 100; i++) gate.push(loud());                    // 2 sn konuşma
+  for (let i = 0; i < 20; i++) assert.equal(gate.push(hush()).closed, false, 'kısa konuşmada 0,4 sn\'lik durak bölmez');
+  for (let i = 0; i < 120; i++) gate.push(loud());                    // toplam > 4 sn
+  for (let i = 0; i < 8; i++) assert.equal(gate.push(hush()).closed, false, '160 ms\'lik durak (virgül) bölmez');
+  gate.push(loud());
+  for (let i = 0; i < 11; i++) assert.equal(gate.push(hush()).closed, false);
+  assert.equal(gate.push(hush()).closed, true, '240 ms\'lik durak: konuşma kapanır'); assert.equal(gate.active, false);
+  for (let i = 0; i < 10; i++) assert.equal(gate.push(hush()).audio, undefined, 'durağın kalanı gönderilmez');
+  const next = gate.push(loud()); assert.equal(next.opened, true, 'sıradaki cümle yeni konuşma açar'); assert.equal(next.audio!.length, 3 * 480);
+  gate.end(); for (let i = 0; i < 9; i++) gate.push(hush()); assert.equal(gate.push(hush()).closed, true);
 });
 
-test('bağlantı yokken yanıt metin olarak görünür ve beklemez', async () => {
-  const { client, player } = setup(); client.ready = false;
-  let shown = false; await player.play(audio(.3), [], () => { shown = true; });
-  assert.equal(shown, true); assert.equal(client.sent.length, 0); assert.equal(player.speaking, false);
+test('kısa yanıt tek konuşma olarak akar, uzun yanıt durakta bölünür; "konuşuyor" durumu video o ana geldiğinde başlar ve biter', () => {
+  const { client, voice, states } = setup(); let mouth = 0; voice.onMouthStart = () => mouth++;
+  feed(voice, times(5, loud)); assert.equal(client.samples, 0, 'model yanıtı başlamadan ses gitmez');
+  voice.begin(); feed(voice, [hush, hush, loud, ...times(20, loud)]);
+  assert.equal(client.samples, (3 + 20) * 480); assert.deepEqual(client.commands, []);
+  client.event({ id: 1, state: 'started', stream_t: 2 }); assert.deepEqual(states, [], 'video henüz o ana gelmedi');
+  client.advance(2.04); assert.deepEqual(states, ['speaking']); assert.equal(mouth, 1); assert.equal(voice.speaking, true);
+  voice.end(); feed(voice, [loud, loud, ...times(10, hush)]);           // model bitirdi: yoldaki son ses de gider, sonra flush
+  assert.deepEqual(client.commands, ['flush']); assert.equal(client.samples, (3 + 20 + 12) * 480);
+  feed(voice, times(5, loud)); assert.equal(client.samples, (3 + 20 + 12) * 480);
+  client.event({ id: 1, state: 'ended', stream_t: 3 }); assert.deepEqual(states, ['speaking']);
+  client.advance(3); assert.deepEqual(states, ['speaking', 'idle']);
+  // Sıradaki yanıt sıradaki numarayı alır; uzun yanıt durakta bölünür ve "konuşuyor" durumu cümle arasında değişmez
+  voice.begin(); feed(voice, [...times(220, loud), ...times(12, hush), ...times(50, loud)]);
+  assert.deepEqual(client.commands, ['flush', 'flush'], 'durakta ikinci konuşma kapandı, üçüncüsü açıldı');
+  client.event({ id: 2, state: 'started', stream_t: 5 }); client.advance(5);
+  assert.deepEqual(states, ['speaking', 'idle', 'speaking']); assert.equal(mouth, 2);
+  client.event({ id: 2, state: 'ended', stream_t: 9.6 }); client.event({ id: 3, state: 'started', stream_t: 9.9 });
+  client.advance(9.7); assert.deepEqual(states, ['speaking', 'idle', 'speaking'], 'cümle arasında durum titremez');
+  // Uzun durak: ekrandaki konuşma bitse de model yanıtı sürdükçe durum değişmez
+  feed(voice, [...times(220, loud), ...times(12, hush)]); client.event({ id: 3, state: 'ended', stream_t: 15 }); client.advance(15);
+  assert.deepEqual(states, ['speaking', 'idle', 'speaking']); assert.deepEqual(client.commands, ['flush', 'flush', 'flush']);
+  feed(voice, times(40, hush)); assert.deepEqual(states, ['speaking', 'idle', 'speaking']);
+  voice.end(); assert.deepEqual(states, ['speaking', 'idle', 'speaking', 'idle'], 'model bitirince durum boşa döner');
+  // Model yanıtın ortasında birkaç saniye susarsa durum değişmez; "bitti" olayı hiç gelmezse 15 sn sessizlikten sonra boşa döner
+  voice.begin(); feed(voice, times(10, loud)); client.event({ id: 4, state: 'started', stream_t: 16 }); client.advance(16);
+  feed(voice, times(60, hush)); client.event({ id: 4, state: 'ended', stream_t: 17.4 }); client.advance(17.4);
+  feed(voice, times(250, hush)); assert.equal(voice.speaking, true); feed(voice, times(450, hush)); assert.equal(voice.speaking, false);
 });
 
-test('Musetalk panoda OpenAI zinciriyle çalışır ve GPU sunucusu maliyete eklenir', () => {
+test('söz kesme sunucu kuyruğunu boşaltır, yoldaki sesi atar; sonraki yanıtın numarası kaymaz', () => {
+  const { client, voice, states } = setup();
+  voice.begin(); feed(voice, times(10, loud)); client.event({ id: 1, state: 'started', stream_t: 1 }); client.advance(1);
+  const before = client.samples;
+  voice.cut(); assert.deepEqual(client.commands, ['interrupt']); assert.deepEqual(states, ['speaking', 'idle']);
+  feed(voice, times(10, loud)); assert.equal(client.samples, before, 'kesilen yanıttan kalan ses gönderilmez');
+  client.event({ id: 1, state: 'ended', stream_t: 1.4, interrupted: true }); client.advance(2); assert.deepEqual(states, ['speaking', 'idle']);
+  voice.cut(); assert.deepEqual(client.commands, ['interrupt'], 'boştayken kesme komutu gönderilmez');
+  voice.begin(); feed(voice, times(3, loud)); client.event({ id: 2, state: 'started', stream_t: 4 }); client.advance(4);
+  assert.deepEqual(states, ['speaking', 'idle', 'speaking']);
+  // Model sesi bitirdikten sonra video hâlâ konuşurken de kesilebilir
+  voice.end(); feed(voice, times(10, hush)); assert.deepEqual(client.commands, ['interrupt', 'flush']);
+  voice.cut(); assert.deepEqual(client.commands, ['interrupt', 'flush', 'interrupt']); assert.equal(voice.speaking, false);
+});
+
+test('bağlantı koparsa bekleyen konuşma sonlanır ve durum takılmaz; yeni bağlantıda numaralar baştan başlar', () => {
+  const { client, voice, states } = setup();
+  voice.begin(); feed(voice, times(10, loud)); client.event({ id: 1, state: 'started', stream_t: 1 }); client.advance(1);
+  assert.equal(voice.speaking, true);
+  client.ready = false; voice.reset();                                // bağlantı koptu
+  assert.equal(voice.speaking, false); assert.deepEqual(states, ['speaking', 'idle']); assert.deepEqual(client.commands, []);
+  const before = client.samples; feed(voice, times(10, loud)); assert.equal(client.samples, before, 'yarım kalan yanıt yeniden bağlanınca ortasından başlamaz');
+  client.event({ id: 1, state: 'ended', stream_t: 2 }); client.advance(2); assert.deepEqual(states, ['speaking', 'idle']);
+  // Avatar bağlı değilken gelen yanıt gönderilmez (metin olarak görünür), numara da harcanmaz
+  voice.begin(); feed(voice, times(5, loud)); voice.end(); feed(voice, times(10, hush));
+  assert.equal(client.samples, before); assert.deepEqual(client.commands, []);
+  client.ready = true;                                                // yeniden bağlandı: sunucu 1'den sayar
+  voice.begin(); feed(voice, times(5, loud)); client.event({ id: 1, state: 'started', stream_t: .5 }); client.advance(2.5);
+  assert.deepEqual(states, ['speaking', 'idle', 'speaking']);
+});
+
+test('Musetalk panoda OpenAI Realtime ile çalışır; maliyet GPU sunucusu + Realtime', () => {
   assert.equal(chatReady('musetalk', DEFAULT_STATE), true);
-  assert.deepEqual(choicesFor('musetalk', DEFAULT_STATE), DEFAULT_STATE.video, 'Custom ile aynı zincir');
-  assert.equal(selection('tts', 'musetalk', choicesFor('musetalk', DEFAULT_STATE)).option.label, 'OpenAI');
-  const cost = estimate('musetalk', DEFAULT_STATE.video, DEFAULT_USAGE);
-  assert.equal(cost.parts[0].label, 'Musetalk GPU sunucusu'); assert.ok(Math.abs(cost.parts[0].perMinute - .615 / 60) < 1e-9);
-  assert.deepEqual(cost.parts.map(part => part.role), ['avatar', 'stt', 'llm', 'tts']);
-});
-
-const loud = (frames: number, value = 8000) => new Int16Array(frames * 240).fill(value), hush = (frames: number) => new Int16Array(frames * 240);
-const bytesOf = (samples: Int16Array) => [...new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength)];
-
-test('sessizlik kırpıcı: baştaki sessizlik kısalır, cümle içi durak kalır, sondaki sessizlik sınırlanır', () => {
-  const trimmer = new SilenceTrimmer(24000, { lead: .04, tail: .3 });
-  const first = trimmer.push(new Int16Array([...hush(50), ...loud(10)]));            // 0,5 sn sessizlik + 0,1 sn ses
-  assert.equal(first.length, (4 + 10) * 240); assert.equal(first[4 * 240 - 1], 0); assert.equal(first[4 * 240], 8000);
-  assert.equal(trimmer.push(hush(20)).length, 0);                                    // durak mı son mu henüz belli değil
-  assert.equal(trimmer.push(loud(5)).length, (20 + 5) * 240);                        // cümle içi durak aynen geçer
-  assert.equal(trimmer.push(hush(170)).length, 0); assert.equal(trimmer.end().length, 30 * 240);   // 1,7 sn'lik son → 0,3 sn
-  assert.equal(new SilenceTrimmer(24000).push(hush(40)).length, 0); const silent = new SilenceTrimmer(24000); silent.push(hush(40)); assert.equal(silent.end().length, 0);
-  // Parça sınırı dilim ortasına denk gelse de örnek kaybolmaz
-  const split = new SilenceTrimmer(24000), whole = loud(7), a = split.push(whole.slice(0, 500)), b = split.push(whole.slice(500));
-  assert.equal(a.length + b.length, 7 * 240);
-});
-
-test('akışla oynatma: ses geldikçe aktarılır, bölünmüş örnek birleştirilir, cümle sonunda flush gider; söz kesilince aktarım durur', async () => {
-  const { client, player } = setup();
-  const feed = (chunks: number[][]) => new ReadableStream<Uint8Array>({ start(controller) { for (const chunk of chunks) controller.enqueue(new Uint8Array(chunk)); controller.close(); } });
-  assert.equal(player.streamRate, 24000);
-  const shown: string[] = []; let finished = false;
-  const speechBytes = bytesOf(new Int16Array([...hush(30), ...loud(20), ...hush(100)]));       // 0,3 sn sessizlik + 0,2 sn ses + 1 sn sessizlik
-  const speech = player.stream(feed([speechBytes.slice(0, 4801), speechBytes.slice(4801), []]), () => shown.push('bir'));   // tek sayıda bayt: örnek ikiye bölünür
-  void speech.done.then(() => { finished = true; });
-  await speech.sent;
-  const total = client.sent.reduce((sum, samples) => sum + samples.length, 0);
-  assert.equal(total, (4 + 20 + 30) * 240);                                          // baş 40 ms, son 300 ms kalır
-  assert.equal(client.sent[0][4 * 240], 8000);                                       // bölünen örnek doğru birleşti
-  assert.deepEqual(client.commands, ['flush']); assert.ok(player.speaking);
-  client.event({ id: 1, state: 'started', stream_t: 1 }); client.advance(1); assert.deepEqual(shown, ['bir']);
-  client.event({ id: 1, state: 'ended', stream_t: 2 }); client.advance(2); await tick(); assert.ok(finished && !player.speaking);
-  // Boş ya da tümüyle sessiz ses: sunucuda konuşma açılmaz, sıra numarası kaymaz
-  let empty = false; const none = player.stream(feed([bytesOf(hush(20))]), () => { empty = true; }); await none.sent; await none.done; assert.ok(empty);
-  const next = player.stream(feed([bytesOf(loud(3))]), () => shown.push('iki')); await next.sent;
-  client.event({ id: 2, state: 'started', stream_t: 3 }); client.advance(3); assert.deepEqual(shown, ['bir', 'iki']);
-  // Söz kesme: süren aktarım yeni ses göndermez
-  let push!: (bytes: number[]) => void;
-  const slow = player.stream(new ReadableStream<Uint8Array>({ start(controller) { push = bytes => controller.enqueue(new Uint8Array(bytes)); } }));
-  push(bytesOf(loud(2))); await tick(); const before = client.sent.length;
-  player.stop(); push(bytesOf(loud(2))); await slow.sent; await slow.done; await next.done;
-  assert.equal(client.sent.length, before); assert.equal(client.commands.at(-1), 'interrupt');
+  assert.deepEqual(choicesFor('musetalk', DEFAULT_STATE), { stt: 'realtime', llm: 'realtime', tts: 'realtime' });
+  const chosen = selection('tts', 'musetalk', choicesFor('musetalk', DEFAULT_STATE));
+  assert.deepEqual([chosen.option.label, chosen.option.wired, chosen.locked], ['OpenAI Realtime', true, false]);
+  const separate = applyChoice(DEFAULT_STATE, 'musetalk', 'tts', 'openai');
+  assert.deepEqual(separate.musetalk, { stt: 'openai', llm: 'openai', tts: 'openai' }); assert.equal(chatReady('musetalk', separate), false, 'ayrı STT/LLM/TTS zinciri Musetalk\'a bağlı değil');
+  assert.deepEqual(separate.video, DEFAULT_STATE.video, 'Custom zinciri etkilenmez'); assert.deepEqual(separate.local, DEFAULT_STATE.local);
+  assert.deepEqual(parseState('{"video":{"stt":"azure","llm":"openai","tts":"openai"}}').musetalk, DEFAULT_STATE.musetalk, 'eski kayıtta Musetalk varsayılanla açılır');
+  const cost = estimate('musetalk', DEFAULT_STATE.musetalk, DEFAULT_USAGE);
+  assert.deepEqual(cost.parts.map(part => part.label), ['Musetalk GPU sunucusu', 'OpenAI Realtime']);
+  assert.ok(Math.abs(cost.parts[0].perMinute - .615 / 60) < 1e-9);
+  assert.equal(cost.parts[1].perMinute, estimate('local', DEFAULT_STATE.local, DEFAULT_USAGE).parts[1].perMinute, 'Çizim avatarla aynı Realtime kalemi');
 });

@@ -2,7 +2,7 @@
 import type { Timing } from '../video-avatar/visemes.ts';
 import { EnergyAlignProvider, type TimingProvider } from '../video-avatar/timing.ts';
 
-/** Yanıt sesini çalan avatar: tarayıcıda çizilen video avatar (AvatarPlayer) ya da Musetalk (MuseTalkPlayer).
+/** Yanıt sesini çalan avatar: tarayıcıda çizilen video avatar (AvatarPlayer).
  *  play() sırayla ve boşluksuz kuyruğa ekler, ses bitince çözülür; onStart sesin duyulmaya başladığı anda çağrılır. */
 export interface SpeechPlayer {
   prepareAudio(): Promise<AudioContext>;
@@ -10,10 +10,6 @@ export interface SpeechPlayer {
   stop(): void;
   readonly speaking: boolean;
   onMouthStart?: (at: number) => void;
-  /** Akışla oynatma (isteğe bağlı): PCM16 ses, TTS'ten geldikçe avatara aktarılır; cümlenin tamamı beklenmez.
-   *  sent: sesin tamamı aktarıldığında, done: avatar cümleyi bitirdiğinde çözülür. */
-  streamRate?: number;
-  stream?(source: ReadableStream<Uint8Array>, onStart?: () => void): { sent: Promise<void>; done: Promise<void> };
 }
 
 export type AssistantStatus = { chat: boolean; tts: boolean; stt: boolean; model: string; voice: string; sampleRate: number };
@@ -98,14 +94,6 @@ export class AvatarConversation {
     return { buffer, timings: await this.timing.getTimings({ buffer, text }) };
   }
 
-  /** TTS yanıtını indirmeden açar: ses gövdesi geldikçe okunur. */
-  private async speechStream(text: string, signal: AbortSignal) {
-    await this.player!.prepareAudio();
-    const response = await fetch('/api/avatar/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }), signal });
-    if (!response.ok || !response.body) throw new Error(((await response.json().catch(() => ({}))) as { error?: string }).error ?? 'Seslendirme alınamadı.');
-    return response.body;
-  }
-
   async send(text: string) {
     this.interrupt();
     const generation = this.generation, controller = new AbortController(); this.controller = controller;
@@ -125,25 +113,6 @@ export class AvatarConversation {
       const clean = speakable(sentence); metrics.sentences++;
       if (!speak || !useTts || !clean || failed) { chain = chain.then(() => show((shown ? ' ' : '') + sentence)); return; }
       const first = metrics.sentences === 1;
-      if (this.player!.stream && this.player!.streamRate === status.sampleRate) {      // ses geldikçe avatara akar
-        const body = this.speechStream(clean.slice(0, 600), controller.signal).then(result => { if (first) metrics.ttsDone = since(); return result; });
-        body.catch(() => {});
-        chain = chain.then(async () => {
-          if (generation !== this.generation) return;
-          try {
-            const source = await body;
-            if (generation !== this.generation) { void source.cancel().catch(() => {}); return; }
-            if (first) this.player!.onMouthStart = at => { if (metrics.mouthStart === undefined) { metrics.mouthStart = Math.round(at - started); this.callbacks.onMetrics?.({ ...metrics }); } };
-            const speech = this.player!.stream!(source, () => show((shown ? ' ' : '') + sentence));
-            playing = speech.done; await speech.sent;                                  // sıradaki cümle, bu cümlenin sesi bitince gönderilir
-          } catch (error) {
-            if (generation !== this.generation || controller.signal.aborted) return;
-            failed = true; show((shown ? ' ' : '') + sentence);
-            this.callbacks.onError((error as Error).message || 'Seslendirme alınamadı.');
-          }
-        });
-        return;
-      }
       const audio = this.speech(clean.slice(0, 600), controller.signal, status.sampleRate).then(result => { if (first) metrics.ttsDone = since(); return result; });
       audio.catch(() => {});
       chain = chain.then(async () => {

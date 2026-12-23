@@ -47,7 +47,7 @@ test('server sends SDP and Turkish voice configuration upstream; browser receive
     assert.equal(session.model, 'gpt-realtime-2.1');
     assert.equal(session.audio.input.transcription.language, 'tr');
     assert.equal(session.audio.input.turn_detection.interrupt_response, true);
-    assert.equal(session.audio.output.voice, 'marin');
+    assert.equal(session.audio.output.voice, 'ash');
     return new Response('v=0\r\nanswer', { status: 201, headers: { Location: '/v1/realtime/calls/rtc_test' } });
   });
   try {

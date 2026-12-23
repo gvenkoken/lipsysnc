@@ -66,7 +66,7 @@ export function createRealtimeHandler(options: Options) {
             transcription: { model: 'gpt-4o-mini-transcribe', language: 'tr' },
             turn_detection: { type: 'server_vad', threshold: .5, prefix_padding_ms: 300, silence_duration_ms: 650, create_response: true, interrupt_response: true },
           },
-          output: { voice: 'marin' },
+          output: { voice: 'ash' },   // avatarlar erkek: Çizim ve Musetalk aynı sesle konuşur
         },
       }));
       const controller = new AbortController();

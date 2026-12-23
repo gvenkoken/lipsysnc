@@ -226,4 +226,8 @@
 .avatar-canvas{filter:drop-shadow(0 6px 18px rgba(0,0,0,.35))}
 /* --- Musetalk avatar: sunucudan gelen video (3:4), yüz ortada kalacak biçimde kare sahneye kırpılır --- */
 .musetalk-video{display:block;position:absolute;left:50%;top:0;transform:translateX(-50%);width:var(--video-avatar-size);height:var(--video-avatar-size);object-fit:cover;object-position:50% 12%;background:#000;cursor:pointer}
-.musetalk-mode .avatar-loading{z-index:1;background:#10141bcc}
+.musetalk-still{display:block;position:absolute;left:50%;top:0;transform:translateX(-50%);width:var(--video-avatar-size);height:var(--video-avatar-size);object-fit:cover;object-position:50% 12%;pointer-events:none}
+.musetalk-mode .avatar-loading{z-index:2;inset:0 0 auto 0;padding:8px 12px;gap:8px;justify-content:flex-start;text-align:left;line-height:1.4;font-size:11px;color:#d9dfe9;background:#10141bd9}
+.musetalk-mode .avatar-loading>span{flex:1 1 0;min-width:0}.musetalk-mode .avatar-loading>svg,.musetalk-retry{flex:0 0 auto}
+.musetalk-retry{border:1px solid #ffffff33;border-radius:999px;background:#ffffff14;color:#f0f1f5;font:inherit;padding:3px 10px;cursor:pointer}.musetalk-retry:hover{background:#ffffff26}
+.musetalk-mode .messages:empty::before{content:'Merhaba! Yazın ya da mikrofonu açıp konuşun.'}

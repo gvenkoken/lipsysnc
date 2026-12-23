@@ -9,6 +9,7 @@ import { SynthesiaConversation } from './chat/synthesia';
 import { GeminiConversation } from './chat/gemini';
 import VideoAvatar from './video-avatar/VideoAvatar';
 import MuseTalkAvatar from './musetalk/MuseTalkAvatar';
+import type { MuseTalkVoice } from './musetalk/voice';
 import FlowBoard, { loadChoiceState } from './flow/FlowBoard';
 import ProfileMenu from './chat/ProfileMenu';
 import { loadProfile, profileQuery, saveProfile, type Profile } from './chat/profile';
@@ -70,10 +71,28 @@ export default function App() {
   const restoreLauncherFocus = useRef(false);
   const inputElement = useRef<HTMLInputElement>(null);
   const messageList = useRef<HTMLDivElement>(null);
+  // Musetalk avatar: yanıt sesi tarayıcıda çalınmaz; yakalanıp Musetalk sunucusuna akıtılır ve videonun içinde geri gelir.
+  const liveMode = useRef(settings.mode);
+  const museVoice = useRef<MuseTalkVoice | undefined>(undefined);
+  const modelAudio = useRef<MediaStream | null>(null);
+  const queuedText = useRef('');
+  // Gecikme ölçümü: sorudan modelin ilk sesine ve ağzın ekranda oynamasına kadar geçen süre (ms).
+  const turn = useRef<{ at: number; firstAudio?: number } | undefined>(undefined);
+  const pipeModelAudio = (stream: MediaStream) => { void museVoice.current?.attach(stream).catch(() => setError('Yanıt sesi avatara aktarılamadı. Sayfayı yenileyip tekrar deneyin.')); };
   const [conversation] = useState(() => new RealtimeConversation({
     onState: report('local').onState,
-    onMode: report('local').onMode,
-    onAudio: stream => { if (stream) void audio.playStream(stream).catch(reason => setError((reason as Error).message)); else audio.stop(); },
+    onMode: next => { if (next === 'thinking' && liveMode.current === 'musetalk') turn.current ??= { at: performance.now() }; report('local').onMode(next); },
+    onAudio: stream => {
+      if (liveMode.current === 'musetalk') { modelAudio.current = stream; if (stream) pipeModelAudio(stream); else museVoice.current?.detach(); }
+      else if (stream) void audio.playStream(stream).catch(reason => setError((reason as Error).message)); else audio.stop();
+    },
+    onOutput: event => {
+      const voice = museVoice.current;
+      if (liveMode.current !== 'musetalk' || !voice) return;
+      if (event === 'started') { if (turn.current) turn.current.firstAudio ??= Math.round(performance.now() - turn.current.at); voice.begin(); }
+      else if (event === 'stopped') voice.end();
+      else { turn.current = undefined; voice.cut(); }
+    },
     onError: setError,
     onMessage: message => setMessages(current => {
       const index = current.findIndex(item => item.liveId === message.id);
@@ -101,9 +120,10 @@ export default function App() {
       return current.map((item, i) => i === index ? { ...item, text: message.text } : item);
     }),
   }));
-  // --- Video avatar ve Musetalk avatar: aynı sohbet hattı (STT → LLM → cümle cümle TTS → oynatıcı) ---
+  // --- Video avatar: STT → LLM → cümle cümle TTS → oynatıcı. Musetalk avatar: OpenAI gerçek zamanlı oturumu (Çizim avatarla aynı) ---
   const museTalk = settings.mode === 'musetalk';
-  const video = settings.mode === 'video' || museTalk;
+  const video = settings.mode === 'video';
+  const stacked = video || museTalk;   // avatar üstte, mesajlar altında
   const player = useRef<SpeechPlayer | undefined>(undefined);
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [videoSpeaking, setVideoSpeaking] = useState(false);
@@ -123,6 +143,15 @@ export default function App() {
     onState: setVoiceState, onError: setError,
     onAudio: audio => { void assistant.transcribe(audio).then(text => { if (text) void assistant.send(text); else setError('Söylediğiniz anlaşılamadı. Yeniden deneyin.'); }).catch(reason => setError((reason as Error).message)).finally(() => voiceInput.done()); },
   }));
+  const readyMuseTalk = (voice: MuseTalkVoice) => {
+    museVoice.current = voice;
+    voice.onMouthStart = at => {
+      const current = turn.current; if (!current) return;
+      turn.current = undefined;
+      ((window as unknown as { __avatarMetrics?: unknown[] }).__avatarMetrics ??= []).push({ model: 'realtime', firstAudio: current.firstAudio, mouthStart: Math.round(at - current.at) });
+    };
+    if (modelAudio.current) pipeModelAudio(modelAudio.current);
+  };
   const stopAssistant = () => { voiceInput.cancel(); assistant.interrupt(); };
   const videoState = voiceState === 'recording' || voiceState === 'requesting' ? 'listening' : assistantBusy || voiceState === 'processing' ? 'thinking' : 'idle';
   const activeConversation = settings.mode === 'gemini' ? gemini : settings.mode === 'synthesia' ? synthesia : conversation;
@@ -134,13 +163,14 @@ export default function App() {
   // Sohbet kapanınca canlı avatar (Synthesia / Gemini) oturumları açık kalır: mikrofon ve ses kapanır, avatar hazır bekler.
   const close = () => {
     if (autoLive) { quiet(); setMicMuted(true); }
-    else { conversation.stop(); stopSpeech(); }
+    else { conversation.stop(); stopSpeech(); if (museTalk) { setMicMuted(true); queuedText.current = ''; } }
     stopAssistant(); setTextView(false); restoreLauncherFocus.current = true; setOpen(false);
   };
   const openChat = () => { if (ready) setOpen(true); };
   // Avatar değişince Synthesia ve Gemini oturumları kapanmaz; yalnızca bırakılan susturulur, seçilen öne gelir.
   const changeSettings = (next: Settings) => {
     quiet(); conversation.stop(); stopSpeech(); stopAssistant();
+    liveMode.current = next.mode; queuedText.current = ''; turn.current = undefined;
     const source = sourceOf(next.mode); activeSource.current = source;
     setError(liveErrors.current[source]); setMode(next.mode === 'synthesia' || next.mode === 'gemini' ? liveModes.current[source] : 'idle');
     setMicMuted(true); showSources([]); setSettings(next);
@@ -173,6 +203,15 @@ export default function App() {
     return () => window.removeEventListener('pagehide', release);
   }, [conversation, synthesia, gemini, driver, audio, voiceInput, assistant]);
 
+  const sendLive = (text: string) => {
+    // Musetalk: yeni soru, avatarın süren konuşmasını keser.
+    if (museTalk) { museVoice.current?.cut(); turn.current = { at: performance.now() }; }
+    const liveId = activeConversation.sendText(text);
+    if (!liveId) { setError('Canlı bağlantı hazır değil. Yeniden başlatın.'); return false; }
+    setError(''); setMessages(current => [...current, { id: ++nextMessage.current, role: 'user', liveId, text }]);
+    return true;
+  };
+  const startMuseTalk = (microphone: boolean) => { setError(''); setMicMuted(!microphone); void conversation.start({ microphone }); };
   const send = (event: FormEvent) => {
     event.preventDefault();
     if (liveState === 'connecting' || !input.trim()) return;
@@ -184,11 +223,11 @@ export default function App() {
       void assistant.send(text); return;
     }
     if (liveState === 'connected') {
-      const liveId = activeConversation.sendText(text);
-      if (!liveId) { setError('Canlı bağlantı hazır değil. Yeniden başlatın.'); return; }
-      setError(''); setMessages(current => [...current, { id: ++nextMessage.current, role: 'user', liveId, text }]);
-      setInput(''); inputElement.current?.focus(); return;
+      if (sendLive(text)) { setInput(''); inputElement.current?.focus(); }
+      return;
     }
+    // Musetalk: oturum kopmuşsa yeniden kurulur; mesaj bağlanınca gönderilir.
+    if (museTalk) { queuedText.current = text; startMuseTalk(false); return; }
     if (settings.mode !== 'local') { setError(`${settings.mode === 'gemini' ? 'Gemini' : 'Synthesia'} ile konuşmak için önce mikrofon düğmesiyle bağlantıyı başlatın.`); return; }
     setError(''); stopSpeech();
     setMessages(current => [...current, { id: ++nextMessage.current, text }]);
@@ -223,6 +262,14 @@ export default function App() {
   useEffect(applyAudio, [open, settings.mode, micMuted]); // eslint-disable-line react-hooks/exhaustive-deps
   // Ücretsiz testler için: adres ?nolive ile açılırsa canlı oturumlar kendiliğinden kurulmaz.
   const [keepLive] = useState(() => !new URLSearchParams(location.search).has('nolive'));
+  // Musetalk: sohbet açılınca gerçek zamanlı oturum mikrofon kapalı kurulur (izin istenmez); ilk soru beklemeden yanıtlanır.
+  useEffect(() => { if (open && museTalk && keepLive && liveStatesRef.current.local === 'idle') startMuseTalk(false); }, [open, museTalk]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const text = queuedText.current;
+    if (!museTalk || liveStates.local !== 'connected' || !text) return;
+    queuedText.current = '';
+    if (sendLive(text)) setInput(current => current.trim() === text ? '' : current);
+  }, [liveStates.local]); // eslint-disable-line react-hooks/exhaustive-deps
   const liveRetries = useRef({ synthesia: 0, gemini: 0 });
   const changeProfile = (next: Profile | null) => {
     profileRef.current = next; setProfile(next); saveProfile(next); showSources([]);
@@ -247,13 +294,19 @@ export default function App() {
       else if (liveStatus.current === 'idle') { liveRetries.current[source] = 1; setMicMuted(false); startLive(source); }
       return;
     }
+    if (museTalk) {
+      // Bağlıyken düğme mikrofonu açıp kapatır (ilk açılışta izin istenir). Oturum kopmuşsa mikrofonla yeniden kurar.
+      if (liveStatus.current === 'connected') { const on = micMuted; setMicMuted(!on); void conversation.microphone(on).then(ok => { if (on && !ok) setMicMuted(true); }); }
+      else if (liveStatus.current === 'idle') startMuseTalk(true);
+      return;
+    }
     if (liveStatus.current !== 'idle') { activeConversation.stop(); return; }
     stopSpeech();
     // Resume Web Audio during the click, before microphone/network awaits.
     void audio.prepare().catch(() => setError('Tarayıcıda ses açılamadı. Sayfayı yenileyip tekrar deneyin.'));
     void conversation.start();
   };
-  const stopOutput = () => { if (video) assistant.interrupt(); else if (liveStatus.current === 'connected') activeConversation.interrupt(); else stopSpeech(); };
+  const stopOutput = () => { if (museTalk) { museVoice.current?.cut(); conversation.interrupt(); } else if (video) assistant.interrupt(); else if (liveStatus.current === 'connected') activeConversation.interrupt(); else stopSpeech(); };
   // Video modunda mikrofon: basılı tut = bas-konuş; kısa dokunuş = başlat, sessizlikte kendiliğinden biter (VAD).
   const beginVoice = (holding: boolean) => {
     setError(''); assistant.interrupt(); // söz kesme: kullanıcı konuşmaya başlayınca avatar susar
@@ -269,8 +322,9 @@ export default function App() {
   };
   const micClick = (keyboard: boolean) => { if (!video) { live(); return; } if (!keyboard) return; if (voiceInput.current === 'idle') beginVoice(false); else voiceInput.stop(); };
   const typing = (value: string) => { if (video && value && assistant.active) assistant.interrupt(); setInput(value); };
-  const liveMuted = autoLive && liveState === 'connected' && micMuted;
-  const shownMode: AvatarMode = video ? (videoSpeaking ? 'speaking' : videoState) : liveMuted && mode === 'listening' ? 'idle' : mode;
+  const liveMuted = (autoLive || museTalk) && liveState === 'connected' && micMuted;
+  // Musetalk: "konuşuyor" durumu videodan gelir (model sesi, ağız ekranda oynamadan ≈1 sn önce başlar).
+  const shownMode: AvatarMode = video ? (videoSpeaking ? 'speaking' : videoState) : museTalk && videoSpeaking ? 'speaking' : museTalk && mode === 'speaking' ? 'thinking' : liveMuted && mode === 'listening' ? 'idle' : mode;
   const recording = voiceState === 'recording' || voiceState === 'requesting';
   const connecting = liveState === 'connecting';
   const connected = liveState === 'connected';
@@ -278,22 +332,22 @@ export default function App() {
   return <main className="blank-page" aria-label="PMI Assistant demo sayfası">
     <ProfileMenu profile={profile} onChange={changeProfile} />
     <FlowBoard mode={settings.mode} onMode={mode => changeSettings({ ...settings, mode })} onReady={setReady} />
-    {<section ref={panel} id="pmi-chat" hidden={!open} className={`chat-panel ${textView ? 'text-view' : 'avatar-view'}${video ? ' video-mode' : ''}${museTalk ? ' musetalk-mode' : ''}`} role="dialog" aria-modal="false" aria-labelledby="chat-title" onKeyDown={event => {
+    {<section ref={panel} id="pmi-chat" hidden={!open} className={`chat-panel ${textView ? 'text-view' : 'avatar-view'}${stacked ? ' video-mode' : ''}${museTalk ? ' musetalk-mode' : ''}`} role="dialog" aria-modal="false" aria-labelledby="chat-title" onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); close(); }
     }}>
       <header className="chat-header">
         <h1 id="chat-title">PMI Assistant</h1>
         <div className="chat-header-actions">
-          {video && <button type="button" className={`icon-button voice-toggle ${settings.voice ? '' : 'selected'}`} title={settings.voice ? 'Sesi kapat' : 'Sesi aç'} aria-label={settings.voice ? 'Sesi kapat' : 'Sesi aç'} aria-pressed={!settings.voice} onClick={() => { if (settings.voice) assistant.interrupt(); setSettings({ ...settings, voice: !settings.voice }); }}>{settings.voice ? <Volume2 size={20} strokeWidth={1.7} /> : <VolumeX size={20} strokeWidth={1.7} />}</button>}
+          {stacked && <button type="button" className={`icon-button voice-toggle ${settings.voice ? '' : 'selected'}`} title={settings.voice ? 'Sesi kapat' : 'Sesi aç'} aria-label={settings.voice ? 'Sesi kapat' : 'Sesi aç'} aria-pressed={!settings.voice} onClick={() => { if (settings.voice && video) assistant.interrupt(); setSettings({ ...settings, voice: !settings.voice }); }}>{settings.voice ? <Volume2 size={20} strokeWidth={1.7} /> : <VolumeX size={20} strokeWidth={1.7} />}</button>}
           <button type="button" className={`icon-button view-toggle ${textView ? 'selected' : ''}`} title={textView ? 'Avatarı göster' : 'Metinleri göster'} aria-label={textView ? 'Avatarı göster' : 'Metinleri göster'} aria-pressed={textView} aria-controls="chat-content" onClick={() => setTextView(!textView)}><MessageSquareText size={20} strokeWidth={1.7} /></button>
           <button type="button" className="icon-button chat-close" aria-label="Sohbeti kapat" onClick={close}><X size={20} strokeWidth={1.7} /></button>
         </div>
       </header>
       <div id="chat-content" className="chat-content">
         <div className="avatar-stage" hidden={textView}>
-          {video ? open && (museTalk
-            ? <MuseTalkAvatar key="musetalk" onReady={value => { player.current = value; assistant.player = value; }} onState={state => setVideoSpeaking(state === 'speaking')} />
-            : <VideoAvatar state={videoState} onReady={value => { player.current = value; assistant.player = value; }} onState={state => setVideoSpeaking(state === 'speaking')} />) : settings.mode === 'local' ? <Avatar frame={frame} mode={mode} /> : null}
+          {museTalk ? open && <MuseTalkAvatar key="musetalk" muted={!settings.voice} onReady={readyMuseTalk} onState={state => setVideoSpeaking(state === 'speaking')} />
+            : video ? open && <VideoAvatar state={videoState} onReady={value => { player.current = value; assistant.player = value; }} onState={state => setVideoSpeaking(state === 'speaking')} />
+            : settings.mode === 'local' ? <Avatar frame={frame} mode={mode} /> : null}
           <video key="gemini-video" ref={geminiVideoElement} className="synthesia-video" hidden={settings.mode !== 'gemini' || !geminiHasVideo} autoPlay playsInline aria-label="Gemini canlı avatarı" onClick={() => gemini.resumeAudio()} />
           {settings.mode === 'gemini' && !geminiHasVideo && <div className="synthesia-placeholder"><CircleUserRound size={52} strokeWidth={1} aria-hidden="true" /><div><strong>Gemini avatarı</strong><span>{connecting ? 'Canlı avatar hazırlanıyor…' : 'Avatar bağlanamadı; mikrofon düğmesiyle yeniden deneyin'}</span></div></div>}
           <video key="synthesia-video" ref={videoElement} className="synthesia-video" hidden={settings.mode !== 'synthesia' || !videoStream} autoPlay muted playsInline aria-label="Synthesia canlı avatarı" onClick={() => synthesia.resumeAudio()} />
@@ -304,7 +358,7 @@ export default function App() {
           {sources.length > 0 && <p className="avatar-sources" role="status" aria-live="polite"><span>Kaynak</span>{sources.map(source => <em key={source.id} data-source={source.id}>{source.title}</em>)}</p>}
           <div className={`avatar-status ${shownMode}`} role="status"><span className="status-dot" />{connecting ? 'Bağlanıyor…' : video && assistantStatus && !assistantStatus.chat && shownMode === 'idle' ? 'Demo modu' : modeLabels[shownMode]}{shownMode === 'speaking' && <button className="playback-stop" aria-label="Seslendirmeyi durdur" onClick={stopOutput}><Square size={10} fill="currentColor" /></button>}</div>
         </div>
-        {(textView || video) && <div ref={messageList} className="messages" role="log" aria-label="Sohbet mesajları" aria-live="polite">{messages.map(message => <article className={`message ${message.role === 'assistant' ? 'assistant-message' : ''}`} key={message.id} data-message-id={message.id} data-role={message.role ?? 'user'}><p>{message.text}</p></article>)}</div>}
+        {(textView || stacked) && <div ref={messageList} className="messages" role="log" aria-label="Sohbet mesajları" aria-live="polite">{messages.map(message => <article className={`message ${message.role === 'assistant' ? 'assistant-message' : ''}`} key={message.id} data-message-id={message.id} data-role={message.role ?? 'user'}><p>{message.text}</p></article>)}</div>}
       </div>
       <footer className="chat-composer">
         {error && <p className="error" role="alert">{error}</p>}
@@ -312,7 +366,7 @@ export default function App() {
           <div className="input-wrap"><input ref={inputElement} value={input} onChange={event => typing(event.target.value)} placeholder={connecting ? 'Bağlanıyor…' : 'Mesajınızı yazın…'} aria-label="Mesajınız" maxLength={2000} disabled={connecting} autoComplete="off" /><button className="send-button" type="submit" aria-label="Mesajı gönder" disabled={connecting || !input.trim()}><SendHorizontal size={19} strokeWidth={1.7} /></button></div>
           {video
             ? <button className={`record-button ${recording ? 'active' : ''}`} type="button" title="Basılı tutun ya da dokunup konuşun" aria-label={recording ? 'Kaydı bitir ve gönder' : 'Sesli mesaj: basılı tutun ya da dokunun'} aria-pressed={recording} aria-busy={voiceState === 'processing'} data-voice-state={voiceState} disabled={voiceState === 'processing' || (!!assistantStatus && !assistantStatus.stt)} onPointerDown={micDown} onPointerUp={micUp} onPointerCancel={micUp} onPointerLeave={() => { if (press.current.at) micUp(); }} onContextMenu={event => event.preventDefault()} onClick={event => micClick(event.detail === 0)}>{voiceState === 'processing' ? <LoaderCircle size={19} className="spin" /> : recording ? <Square size={16} fill="currentColor" /> : <Mic size={20} strokeWidth={1.7} />}</button>
-            : autoLive
+            : autoLive || museTalk
               ? <button className={`record-button ${connecting || (connected && !micMuted) ? 'active' : ''}`} type="button" title={connected ? (micMuted ? 'Mikrofonu aç' : 'Mikrofonu kapat') : undefined} aria-label={connecting ? 'Avatar hazırlanıyor' : connected ? (micMuted ? 'Mikrofonu aç' : 'Mikrofonu kapat') : 'Yeniden bağlan'} aria-pressed={connected && !micMuted} aria-busy={connecting} disabled={connecting} data-live-state={liveState} data-mic={connected ? (micMuted ? 'muted' : 'live') : undefined} onClick={live}>{connecting ? <LoaderCircle size={19} className="spin" /> : connected && micMuted ? <MicOff size={20} strokeWidth={1.7} /> : <Mic size={20} strokeWidth={1.7} />}</button>
               : <button className={`record-button ${connected || connecting ? 'active' : ''}`} type="button" aria-label={connecting ? 'Bağlantıyı iptal et' : connected ? 'Canlı konuşmayı durdur' : 'Canlı konuşmayı başlat'} aria-pressed={connected || connecting} aria-busy={connecting} data-live-state={liveState} onClick={live}>{connecting ? <LoaderCircle size={19} className="spin" /> : connected ? <Square size={16} fill="currentColor" /> : <Mic size={20} strokeWidth={1.7} />}</button>}
         </form>
