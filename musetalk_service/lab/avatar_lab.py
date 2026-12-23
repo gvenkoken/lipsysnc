@@ -136,14 +136,15 @@ def gate_weights(wav, n, hang=3, ramp=4, thr_db=12.0):
     return np.clip(w, 0, 1), act
 
 
-def detail_map(face, lm_local, sigma):
-    """High-frequency detail of the source lower face, weighted to exclude the moving mouth zone."""
+def detail_map(face, lm_local, sigma, rx=0.78, ry=0.62, dy=0.22):
+    """High-frequency detail of the source lower face, weighted to exclude the moving mouth zone
+    (an ellipse of rx x ry mouth widths, centred dy mouth widths below the lips)."""
     face = face.astype(np.float32)
     detail = face - cv2.GaussianBlur(face, (0, 0), sigma)
     lips = lm_local[48:60]
     cx, cy = lips[:, 0].mean(), lips[:, 1].mean(); mw = lips[:, 0].max() - lips[:, 0].min()
     wmap = np.ones(face.shape[:2], np.float32)
-    cv2.ellipse(wmap, (int(cx), int(cy + 0.22 * mw)), (int(0.78 * mw), int(0.62 * mw)), 0, 0, 360, 0.0, -1)
+    cv2.ellipse(wmap, (int(cx), int(cy + dy * mw)), (int(rx * mw), int(ry * mw)), 0, 0, 360, 0.0, -1)
     wmap = cv2.GaussianBlur(wmap, (0, 0), 0.12 * mw)
     return detail * wmap[..., None]
 

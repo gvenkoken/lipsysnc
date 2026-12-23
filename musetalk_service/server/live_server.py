@@ -40,10 +40,11 @@ class Engine:
         self.L = len(self.cycle)
         self.H, self.W = self.frames[0].shape[:2]
         self.latents = av["latents"].to(DEV, torch.float16)
+        self.lm68 = av["lm68"]
         self.dets = []
         if a.detail > 0:
             for k, (x1, y1, x2, y2) in enumerate(self.bboxes):
-                d = detail_map(self.frames[k][y1:y2, x1:x2], av["lm68"][k] - np.array([x1, y1], np.float32), 2.0)
+                d = detail_map(self.frames[k][y1:y2, x1:x2], av["lm68"][k] - np.array([x1, y1], np.float32), a.detail_sigma, a.detail_rx, a.detail_ry, a.detail_dy)
                 self.dets.append(np.round(d * a.detail).astype(np.int16))
         vae = VAE(model_path="./models/sd-vae", use_float16=True)
         self.dec = TrtVae(os.path.join(ROOT, "engines/vae_decoder_fp16_opt8.engine"), vae.scaling_factor, 8)
@@ -54,7 +55,57 @@ class Engine:
         self.whisper = WhisperModel.from_pretrained("./models/whisper").to(DEV, torch.float16).eval()
         self.ts = torch.tensor([0], device=DEV)
         self.blend = get_image_blending_fast
+        if a.tone > 0:
+            self.match_tone(a)
         torch.cuda.empty_cache()
+
+    def face_at(self, face, k):
+        """256 px generated face -> size of the face box of base frame k, sharpened."""
+        x1, y1, x2, y2 = self.bboxes[k]
+        return post_face(cv2.resize(face, (x2 - x1, y2 - y1), interpolation=cv2.INTER_CUBIC), None, "sharp")
+
+    def match_tone(self, a):
+        """Keep the generated face in the skin tone of the base video.
+
+        The model draws the lower face a little darker and redder than the source. Shown next to the untouched
+        base frames (every pause in the speech) that reads as the skin around the mouth changing colour. For each
+        base frame the face the model draws for silence is compared with the source face; the low-frequency part
+        of the difference is folded into the per-frame detail map, so it costs nothing while streaming.
+        The difference is learned from skin only and carried across the lips: taken from the lips themselves it
+        would tint the teeth whenever the mouth opens."""
+        N = len(self.frames); path = os.path.join(ROOT, "avatars", a.avatar, f"tone2_s{a.tone_sigma:g}.npy")
+        if os.path.exists(path):
+            tone = np.load(path)
+        else:
+            pr = self.prompts(self.whisper_feats(np.zeros(2 * 16000, np.float32)), [25])
+            tone = []
+            for s in range(0, N, 8):
+                ks = list(range(s, min(N, s + 8)))
+                for k, face in zip(ks, self.generate(pr.expand(len(ks), -1, -1), ks)):
+                    x1, y1, x2, y2 = self.bboxes[k]
+                    d = self.frames[k][y1:y2, x1:x2].astype(np.float32) - self.face_at(face, k).astype(np.float32)
+                    d = cv2.resize(d, (64, 64), interpolation=cv2.INTER_AREA)       # boxes differ by a pixel or two
+                    lips = self.lm68[k][48:60] - np.array([x1, y1], np.float32); mw = lips[:, 0].max() - lips[:, 0].min()
+                    fx, fy = 64 / (x2 - x1), 64 / (y2 - y1); skin = np.ones((64, 64), np.float32)
+                    cv2.ellipse(skin, (int(round(lips[:, 0].mean() * fx)), int(round((lips[:, 1].mean() + 0.03 * mw) * fy))),
+                                (int(round(0.62 * mw * fx)), int(round(0.26 * mw * fy))), 0, 0, 360, 0.0, -1)
+                    fine, wide = a.tone_sigma * 64, max(4 * a.tone_sigma, 0.1) * 64
+                    near = cv2.GaussianBlur(skin, (0, 0), fine); far = cv2.GaussianBlur(skin, (0, 0), wide)
+                    t1 = cv2.GaussianBlur(d * skin[..., None], (0, 0), fine) / np.maximum(near, 1e-3)[..., None]
+                    t2 = cv2.GaussianBlur(d * skin[..., None], (0, 0), wide) / np.maximum(far, 1e-3)[..., None]
+                    tone.append(near[..., None] * t1 + (1 - near[..., None]) * t2)
+            tone = np.stack(tone)
+            if N > 4:                                                               # no flicker from frame to frame
+                pad = np.pad(tone, ((2, 2), (0, 0), (0, 0), (0, 0)), mode="edge")
+                tone = sum(pad[i:i + N] for i in range(5)) / 5
+            tone = tone.astype(np.float16)
+            try: np.save(path, tone)
+            except OSError: pass
+        self.tone_abs = float(np.abs(tone.astype(np.float32)).mean())
+        for k, (x1, y1, x2, y2) in enumerate(self.bboxes):
+            t = np.round(cv2.resize(tone[k].astype(np.float32), (x2 - x1, y2 - y1), interpolation=cv2.INTER_CUBIC) * a.tone).astype(np.int16)
+            if k < len(self.dets): self.dets[k] += t
+            else: self.dets.append(t)
 
     def whisper_feats(self, y16):
         """Encoder hidden states at 50 Hz for <= 30 s of 16 kHz audio: (n50, 5, 384) on GPU."""
@@ -80,9 +131,7 @@ class Engine:
         k = self.cycle[pos % self.L]; fr = self.frames[k]
         if face is None or w <= 0:
             return fr
-        x1, y1, x2, y2 = self.bboxes[k]
-        rf = cv2.resize(face, (x2 - x1, y2 - y1), interpolation=cv2.INTER_CUBIC)
-        rf = post_face(rf, fr[y1:y2, x1:x2], "sharp")
+        rf = self.face_at(face, k)
         if self.dets:
             rf = cv2.add(rf, self.dets[k], dtype=cv2.CV_8U)
         comb = self.blend(fr.copy(), rf, self.bboxes[k], self.masks[k], self.crop_boxes[k])
@@ -431,22 +480,30 @@ def warmup(eng, a):
     torch.cuda.synchronize()
 
 
-if __name__ == "__main__":
+def parse_args(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("--avatar", default="man_P10")
+    p.add_argument("--avatar", default="man_P11")
     p.add_argument("--host", default="127.0.0.1"); p.add_argument("--port", type=int, default=8765)
     p.add_argument("--web", default=os.path.join(ROOT, "live/web")); p.add_argument("--sample", default=os.path.join(ROOT, "live/web/sample_tr.wav"))
     p.add_argument("--batch", type=int, default=8); p.add_argument("--first_batch", type=int, default=4)
     p.add_argument("--lead_flushed", type=int, default=8, help="frames reserved before a complete utterance starts")
     p.add_argument("--lead_stream", type=int, default=8, help="frames reserved before a streamed (mic) utterance starts")
     p.add_argument("--max_ahead", type=int, default=50, help="max generated-but-not-shown frames (memory bound)")
-    p.add_argument("--detail", type=float, default=1.0)
+    p.add_argument("--detail", type=float, default=1.0); p.add_argument("--detail_sigma", type=float, default=4.0)
+    p.add_argument("--detail_rx", type=float, default=0.85); p.add_argument("--detail_ry", type=float, default=0.42)
+    p.add_argument("--detail_dy", type=float, default=0.10, help="zone around the mouth that gets no source detail, in mouth widths")
+    p.add_argument("--tone", type=float, default=1.0, help="keep the generated face in the skin tone of the base video (0 = off)")
+    p.add_argument("--tone_sigma", type=float, default=0.02, help="smoothness of the tone correction, as a share of the face box")
     p.add_argument("--gate_floor_db", type=float, default=-50.0); p.add_argument("--gate_range_db", type=float, default=30.0)
     p.add_argument("--gate_hang", type=int, default=1); p.add_argument("--gate_ramp", type=int, default=4)
     p.add_argument("--bitrate", default="3M"); p.add_argument("--out_h", type=int, default=960, help="scale output height (0 = native); 960 keeps the 256 px generated mouth close to its native size")
     p.add_argument("--frag_ms", type=int, default=80)
     p.add_argument("--audio_delay_ms", type=int, default=40, help="delay the audio track so the mouth does not trail the sound")
-    a = p.parse_args()
+    return p.parse_args(argv)
+
+
+if __name__ == "__main__":
+    a = parse_args()
     t = time.time(); eng = Engine(a); warmup(eng, a)
     print(json.dumps(dict(ready=True, avatar=a.avatar, size=[eng.W, eng.H], loop_frames=eng.L, load_s=round(time.time() - t, 1),
                           vram_mib=int(torch.cuda.memory_reserved() / 2 ** 20))), flush=True)

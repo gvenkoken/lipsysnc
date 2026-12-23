@@ -7,6 +7,8 @@
 > - `web/*` → `~/audit/live/web/`
 > - `lab/avatar_lab.py` → `~/audit/avatar_lab.py`: servis modelleri ve harmanlamayı buradan alır. `prep` komutu da yeni avatar hazırlar.
 > - `lab/analyze.py` → `~/audit/analyze.py`: kalite ölçümü.
+> - `lab/render_live.py` → `~/audit/render_live.py`: servis koduyla çevrimdışı deneme (aşağıda).
+> - `lab/blink_fix.py`: VM'de değil, geliştirme bilgisayarında çalışır (altlık videoyu onarır).
 >
 > **Yükleme:** `scp -i <anahtar.pem> server/live_server.py azureuser@<vm>:audit/live/`, ardından `~/audit/live/run_live.sh stop && ~/audit/live/run_live.sh start`. `run_live.sh` Windows'tan kopyalanırsa satır sonu için `sed -i 's/\r$//' run_live.sh`.
 
@@ -27,8 +29,19 @@ web projesi ──PCM16 ses + flush/interrupt──▶  WebSocket /ws  (Azure T4
 | `server/test_client.py` | Tarayıcısız test: cümle cümle gönderim, `--interrupt`, `--stream` (mikrofon gibi gerçek zamanlı) |
 | `web/musetalk-live.js` | Herhangi bir web projesine eklenecek istemci (bağımlılık yok, ES modül) |
 | `web/index.html` | Demo: örnek ses, dosya, bas-konuş mikrofon, susturma, ölçümler |
+| `lab/render_live.py` | Bir ses dosyasını servisin kendi üretim/harmanlama koduyla, gerçek zaman saati olmadan videoya çevirir ve üretilen ağız bölgesini ham karelerle karşılaştırır (renk farkı, netlik). Ayar değiştirmeden önce burada denenir |
+| `lab/blink_fix.py` | Altlık videodaki göz kırpmalarını verilen yarı kapalı / kapalı göz resimleriyle yeniden kurar (mediapipe ve OpenCV ister) |
 
-Servis, `~/audit/avatar_lab.py` içindeki model ve harmanlama kodunu kullanır. Avatar `~/audit/avatars/man_P10` klasöründedir; `Avatar_15s.mp4` tam çözünürlükte hazırlanmıştır (1086×1448); yayın 720×960'a küçültülür (`--out_h 960`), böylece 256 piksel üretilen ağız kendi boyutuna yakın kalır ve aynı bit hızında görüntü daha temiz olur.
+Servis, `~/audit/avatar_lab.py` içindeki model ve harmanlama kodunu kullanır. Avatar `~/audit/avatars/man_P11` klasöründedir; göz kırpmaları onarılmış `Avatar_15s.mp4` tam çözünürlükte hazırlanmıştır (1086×1448); yayın 720×960'a küçültülür (`--out_h 960`), böylece 256 piksel üretilen ağız kendi boyutuna yakın kalır ve aynı bit hızında görüntü daha temiz olur.
+
+### Üretilen ağzın ham videoya oturması
+
+Model alt yüzü 256 pikselde çizer; çıktı kaynaktan daha koyu, daha kızıl ve dokusuzdur. Sessizlikte servis ham kareye döndüğü için bu fark her cümle arasında ağız çevresinde renk ve netlik sıçraması olarak görünür. Servis bunu açılışta, avatar başına bir kez düzeltir; yayın sırasında ek maliyeti yoktur:
+
+- **Ten rengi (`--tone`, `--tone_sigma`):** Her altlık kare için modelin sessizlikte çizdiği yüz kaynak yüzle karşılaştırılır; farkın yumuşak (düşük frekanslı) kısmı o karenin düzeltme haritasına eklenir. Fark yalnızca ciltten öğrenilir ve dudakların üzerinden taşınır; dudaktan öğrenilirse ağız açıldığında dişleri boyar. Sonuç `avatars/<id>/tone2_s<sigma>.npy` dosyasında saklanır (ilk açılış ~14 sn uzar, sonrakiler etkilenmez).
+- **Doku (`--detail`, `--detail_sigma`, `--detail_rx/ry/dy`):** Kaynak yüzün ince ayrıntısı üretilen yüze geri eklenir. Dudak çevresindeki bir elips dışarıda bırakılır, çünkü oradaki sabit doku ağız hareket ederken hayalet çizgi yapar. Elips yatayda geniş (dudak köşeleri), dikeyde dar tutulur; böylece çene ve üst dudak dokusunu geri alır.
+
+Sessizlikte üretilen ağzı bekletmek (ham kareye daha geç dönmek) denendi ve bırakıldı: ağız–ses ilişkisini 0,59'dan 0,40'a düşürüyor, çünkü modelin sessizlikteki ağzı tam kapalı değil.
 
 ## Çalıştırma
 
@@ -94,6 +107,20 @@ avatar.addEventListener('shown', e => console.log(e.detail.end_to_end_ms));
 | Takılma | 12 sn'de 0–1 kare |
 | Bant genişliği | ~3 Mbit/sn video + 96 kbit/sn ses |
 | VRAM | ~3.5 GB (cihaz geneli) |
+
+### Ağız bölgesi ve göz kırpma (2026-12-23)
+
+Aynı ses, `lab/render_live.py` ile; yayın 350 piksel genişlikte gösterilirken (sohbet penceresindeki boyut):
+
+| Ölçüt | Önce | Sonra |
+|---|---|---|
+| Konuşurken ağız çevresi renk farkı (ΔE; yanak / çene / üst dudak) | 3,7 / 4,6 / 2,0 | 0,8 / 2,3 / 0,6 |
+| Duraklamada üretilen kare ile ham kare farkı (ΔE; ağız yanı / çene) | 2,7 / 3,7 | 0,9 / 0,9 |
+| Netlik, ham kareye göre (çene / üst dudak) | %58 / %64 | %78 / %77 |
+| Göz kırpma | Boyanmış yama, tek karede kapanıyor | Gerçek göz kapağı, kapanış ve açılış kademeli |
+| Üretim hızı, kare başına harmanlama | 5,1 ms | 5,1 ms |
+
+Altlık videoda gerçek göz kırpması yoktu (göz kapağı yerine düz bir yama). `lab/blink_fix.py` üç kırpmayı, aynı kareden üretilmiş yarı kapalı ve kapalı göz resimleriyle yeniden kurar; `man_P11` bu videodan hazırlanmıştır.
 
 ## Sınırlar ve sonraki adımlar
 

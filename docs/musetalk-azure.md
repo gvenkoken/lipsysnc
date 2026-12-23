@@ -56,6 +56,16 @@ Sonuçlar:
 - **Türkçe dudak senkron kalitesi değerlendirilmedi.** Türkçe ses teknik olarak sorunsuz işleniyor.
 - **Video avatar denenmedi.** Test edilen avatar 2 karelik bir fotoğraftı; gerçek bir video avatarla yeniden ölçülmeli.
 
+## Ağız çevresi ve göz kırpma düzeltmeleri (2026-12-23)
+
+Kullanıcı kaydında iki kusur görüldü: konuşurken ağız çevresinin ten rengi değişiyor, kapalı göz yapay duruyordu.
+
+- **Ten rengi ve netlik:** Modelin çizdiği alt yüz kaynaktan koyu, kızıl ve dokusuzdu; sessizlikte ham kareye dönülünce fark sıçrama olarak görünüyordu. Servis artık açılışta her altlık kare için düzeltme haritası çıkarıyor (ten rengi ciltten öğrenilir, doku dudak çevresi dışında geri eklenir). Yayın sırasında ek maliyet yok.
+- **Göz kırpma:** Kusur altlık videodaydı (göz kapağı yerine düz yama). Üç kırpma, aynı kareden üretilen yarı kapalı ve kapalı göz resimleriyle yeniden kuruldu; avatar `man_P11` olarak yeniden hazırlandı.
+- **Denenip bırakılan:** Sessizlikte üretilen ağzı bekletmek ağız–ses uyumunu bozdu (r 0,59 → 0,40).
+
+Sayılar ve ayarlar: `musetalk_service/README.md`.
+
 ## Erkek avatar testi ve iyileştirmeler (2026-12-22)
 
 Ayrıntılar: `Desktop\Me\MuseTalk-Audit\iyilestirme\IYILESTIRME.md`. Videolar ve kod aynı klasörde.
