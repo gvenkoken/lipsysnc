@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { HeadMotion, HEAD_LIMITS } from '../src/avatar/head.ts';
+import { avatarMode } from '../src/avatar/mode.ts';
 import { MouthDynamics, bands, target } from '../src/avatar/spectral.ts';
 import { MOUTH_POSES, MouthQuantizer, baseFrame, frameOpenness, frameShape, mouthMix, shapedFrame, speechSmile } from '../src/avatar/poses.ts';
 import { letterShape, timeline } from '../src/avatar/speech.ts';
@@ -99,4 +100,14 @@ test('mouth frames blend continuously: weights sum to one and neighbours cross-f
   assert.deepEqual(mouthMix(2, 0, 1), [[303, 1]]);                 // açık ağız da gülümser
   const talk = new Map(mouthMix(2, -0.5, 0.5)); assert.ok(Math.abs(talk.get(103)! - 0.5) < 1e-9 && Math.abs(talk.get(3)! - 0.25) < 1e-9 && Math.abs(talk.get(303)! - 0.25) < 1e-9);   // yuvarlak şekil gülümsemeyle azalmaz
   assert.equal(frameShape(104), -1); assert.equal(frameShape(204), 1); assert.equal(frameShape(4), 0); assert.equal(frameShape(305), 0);
+});
+
+test('cümle arasındaki sessizlik konuşma durumunu bitirmez; ses yalnızca yanıtın kuyruğunu konuşma sayar', () => {
+  assert.equal(avatarMode('speaking', false), 'speaking');    // cümle arası: oturum hâlâ "konuşuyor" diyor
+  assert.equal(avatarMode('listening', true), 'speaking');    // "bitti" bildirimi geldi ama son hece hâlâ duyuluyor
+  assert.equal(avatarMode('listening', false), 'listening');
+  assert.equal(avatarMode('thinking', false), 'thinking');
+  assert.equal(avatarMode('thinking', true), 'thinking');
+  assert.equal(avatarMode('idle', true), 'speaking');         // canlı oturum yokken kayıt oynatma
+  assert.equal(avatarMode('idle', false), 'idle');
 });

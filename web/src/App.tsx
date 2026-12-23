@@ -3,6 +3,7 @@ import { CircleUserRound, LoaderCircle, MessageCircle, Mic, MicOff, SendHorizont
 import Avatar, { type AvatarMode } from './avatar/Avatar';
 import { SpeechDriver } from './avatar/speech';
 import { AudioLipSync } from './avatar/audio';
+import { avatarMode } from './avatar/mode';
 import { loadSettings, saveSettings, type Settings } from './chat/settings';
 import { RealtimeConversation, type RealtimeState } from './chat/realtime';
 import { SynthesiaConversation } from './chat/synthesia';
@@ -55,15 +56,17 @@ export default function App() {
   const videoElement = useRef<HTMLVideoElement>(null);
   // Seçili kaynağın anlık bağlantı durumu (geri çağrılarda güncel değeri okumak için).
   const [liveStatus] = useState(() => ({ get current(): RealtimeState { return liveStatesRef.current[activeSource.current]; } }));
+  // Yanıt sesi o an duyuluyor mu (Çizim avatar). Durumu oturum bildirir; ses yalnızca yanıtın kuyruğunu tamamlar.
+  const sound = useRef(false);
   const [report] = useState(() => (source: Source) => ({
     onState: (state: RealtimeState) => { liveStatesRef.current[source] = state; setLiveStates(current => ({ ...current, [source]: state })); },
-    onMode: (next: AvatarMode) => { liveModes.current[source] = next; if (activeSource.current === source) setMode(next); },
+    onMode: (next: AvatarMode) => { liveModes.current[source] = next; if (activeSource.current === source) setMode(source === 'local' ? avatarMode(next, sound.current) : next); },
     // fatal: kendiliğinden yeniden bağlanma durur (kota tükendiyse her deneme boşa gider). Düğmeyle elle denenebilir.
     onError: (message: string, fatal?: boolean) => { liveErrors.current[source] = message; if (fatal && source !== 'local') liveRetries.current[source] = 3; if (activeSource.current === source) setError(message); },
     active: () => activeSource.current === source,
   }));
   const [driver] = useState(() => new SpeechDriver());
-  const [audio] = useState(() => new AudioLipSync(setFrame, speaking => setMode(speaking ? 'speaking' : liveStatus.current === 'connected' ? 'listening' : 'idle')));
+  const [audio] = useState(() => new AudioLipSync(setFrame, speaking => { sound.current = speaking; setMode(avatarMode(liveModes.current[activeSource.current], speaking)); }));
   const nextMessage = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const panel = useRef<HTMLElement>(null);
