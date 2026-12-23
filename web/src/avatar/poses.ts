@@ -71,11 +71,22 @@ export class MouthQuantizer {
       for (const pose of MOUTH_POSES) if (Math.abs(pose.position - position) < Math.abs(closest.position - position)) closest = pose;
       this.pose = closest;
     }
-    const enter = 0.42, leave = 0.22;
+    const enter = 0.34, leave = 0.16;
     if (this.shape === 0) this.shape = shape > enter ? 1 : shape < -enter ? -1 : 0;
     else if (shape * this.shape < leave) this.shape = shape * -this.shape > enter ? (-this.shape as MouthShape) : 0;
     return shapedFrame(this.pose.id, this.shape);
   }
+}
+
+const unit = (value: number) => Math.max(0, Math.min(1, value));
+/**
+ * Gülümseme hedefi (0…1): cümle içinde hafif, duraklarda ve cümle sonunda belirgin; söz bitince yavaşça söner.
+ * quietMs: ağzın son açık olduğu andan beri geçen süre; rest: konuşma yokken ifadenin tabanı (dinlerken 0,7; boşta 0).
+ */
+export function speechSmile(quietMs: number, rest: number, now = 0): number {
+  const talking = 1 - unit((quietMs - 120) / 260);             // konuşurken 1; ~0,4 sn sessizlikte 0
+  const glow = 1 - unit((quietMs - 1400) / 1400);              // söz bittikten 1,4 sn sonra sönmeye başlar, 2,8 sn'de biter
+  return Math.max(rest, glow * (0.7 - 0.46 * talking + 0.06 * talking * Math.sin(now / 1900)));
 }
 
 export const SMILE_OFFSET = 300;                             // gülümseyen ağız: açıklık kimliği + 300

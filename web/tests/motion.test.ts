@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { HeadMotion, HEAD_LIMITS } from '../src/avatar/head.ts';
 import { MouthDynamics, bands, target } from '../src/avatar/spectral.ts';
-import { MOUTH_POSES, MouthQuantizer, baseFrame, frameOpenness, frameShape, mouthMix, shapedFrame } from '../src/avatar/poses.ts';
+import { MOUTH_POSES, MouthQuantizer, baseFrame, frameOpenness, frameShape, mouthMix, shapedFrame, speechSmile } from '../src/avatar/poses.ts';
 import { letterShape, timeline } from '../src/avatar/speech.ts';
 
 const seeded = (seed = 7) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -42,20 +42,32 @@ test('spectrum decides the mouth: open on "a", small on "i", round on "o/u", wid
   const A = target(a, 0.06, 1), I = target(i, 0.06, 1), U = target(u, 0.06, 1), S = target(s, 0.06, 1);
   assert.ok(A.open > 0.75 && I.open < 0.4 && U.open < 0.5);
   assert.ok(I.shape > 0.5 && U.shape < -0.5 && Math.abs(A.shape) < 0.3);
-  assert.ok(S.open < 0.3 && S.shape > 0.3);
+  assert.ok(S.open > 0.2 && S.open < 0.4 && S.shape > 0.3);        // s, ş: dudaklar aralık, dişler yakın
   assert.deepEqual(target(a, 0.001, 1), { open: 0, shape: 0 });
   assert.ok(target(a, 0.06, 1, 0.2).open < A.open * 0.4);          // hece içi çukur: dudak kapanışı
-  assert.ok(target(a, 0.012, 0.15).open < 0.05);                   // genel seviyeye göre çok kısık
+  assert.ok(target(a, 0.012, 0.06).open < 0.05);                   // genel seviyeye göre çok kısık
+  assert.ok(target(a, 0.03, 0.4).open > 0.75);                     // vurgusuz hece de açılır
 });
 
-test('mouth dynamics open fast, close a little slower, and settle shut in silence', () => {
-  const a = bands(spectrum([[300, -30], [750, -26], [1200, -34]]), 48000), dynamics = new MouthDynamics();
+test('mouth dynamics open fast, ease down when the sound softens, and shut quickly in silence', () => {
+  const a = bands(spectrum([[300, -30], [750, -26], [1200, -34]]), 48000), soft = bands(spectrum([[300, -26], [500, -28]]), 48000), dynamics = new MouthDynamics();
   let open = 0; for (let t = 0; t < 80; t += 16) open = dynamics.step(a, 0.06, 16).open;
-  assert.ok(open > 0.6);
-  for (let t = 0; t < 80; t += 16) open = dynamics.step(a, 0, 16).open;
-  assert.ok(open > 0.15 && open < 0.45);
+  assert.ok(open > 0.75);
+  for (let t = 0; t < 48; t += 16) open = dynamics.step(soft, 0.06, 16).open;   // ses sürüyor, daha kapalı bir sese geçiliyor
+  assert.ok(open > 0.55 && open < 0.85);                                       // yumuşak iniş
+  for (let t = 0; t < 80; t += 16) open = dynamics.step(a, 0, 16).open;         // ses kesildi
+  assert.ok(open < 0.1);                                                       // dudaklar çabuk kapanır
   for (let t = 0; t < 600; t += 16) open = dynamics.step(a, 0, 16).open;
   assert.ok(open < 0.01);
+});
+
+test('smile follows the speech: light inside a sentence, fuller in pauses, fading after the last word', () => {
+  assert.ok(speechSmile(0, 0) > 0.15 && speechSmile(0, 0) < 0.35);             // konuşurken hafif
+  assert.ok(speechSmile(500, 0) > 0.65);                                       // durakta, cümle sonunda belirgin
+  assert.ok(speechSmile(200, 0) > speechSmile(0, 0) && speechSmile(500, 0) > speechSmile(200, 0));
+  assert.ok(speechSmile(2100, 0) < speechSmile(1400, 0) && speechSmile(3000, 0) === 0);   // söz bitince söner
+  assert.equal(speechSmile(1e9, 0.7), 0.7);                                    // dinlerken taban ifade
+  for (let quiet = 0; quiet < 4000; quiet += 50) for (const now of [0, 700, 2985]) { const value = speechSmile(quiet, 0, now); assert.ok(value >= 0 && value <= 0.8); }
 });
 
 test('quantizer covers every pose, ignores jitter, and keeps shape ids consistent', () => {

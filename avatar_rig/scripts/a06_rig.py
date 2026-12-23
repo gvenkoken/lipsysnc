@@ -112,10 +112,11 @@ POS = {1: 0, 6: 1 / 3, 7: 2 / 3, 2: 1, 8: 1.5, 3: 2, 9: 2 + 1 / 3, 10: 2 + 2 / 3
 crease = cv2.GaussianBlur(REF, (0, 0), 1.0)[np.round(line[int(mcx) - 30:int(mcx) + 30]).astype(int), np.arange(int(mcx) - 30, int(mcx) + 30)]
 CAVITY = np.median(crease, 0) * 0.32                                   # ağız içi: dudak arası çizginin koyu tonu
 # Ağız içi ve dişler (BGR). Dişler kafatasına bağlıdır: üst dişlerin kesici kenarı sabit durur, dudaklar açıldıkça görünür.
-DEEP = np.array([20.0, 15.0, 40.0])                                    # boğaza doğru koyu bordo
-MOUTH_RED = np.array([44.0, 34.0, 92.0])                               # ağız tabanı / yanak içi
-TONGUE = np.array([82.0, 74.0, 150.0])
-TOOTH = np.array([176.0, 190.0, 200.0])                                # ağız içinde gölgede kalan, hafif sıcak beyaz
+DEEP = np.array([15.0, 15.0, 42.0])                                    # boğaza doğru koyu, sıcak bordo (mora kaçmaz)
+MOUTH_RED = np.array([36.0, 34.0, 98.0])                               # ağız tabanı / yanak içi
+TONGUE = np.array([80.0, 76.0, 156.0])
+TOOTH = np.array([188.0, 218.0, 240.0])                                # doğal fildişi; ağız içinde gölgede kalır, parlak beyaz değildir
+TOOTH_WARMTH = np.array([1.13, 1.10, 1.0])                             # gölge koyulaştıkça ton sıcağa kayar (gri-mavi bant oluşmaz)
 UPPER_TEETH = ((0, 27, 1.00), (27, 48, 0.90), (48, 66, 0.97), (66, 82, 0.80), (82, 96, 0.72))   # (iç kenar, dış kenar, boy): kesici, yan kesici, köpek, azılar
 LOWER_TEETH = ((0, 16, 1.00), (16, 32, 1.00), (32, 47, 1.05), (47, 62, 0.90), (62, 76, 0.80))
 UPPER_EDGE = 6.5                                                       # üst kesicilerin, kapalı dudak çizgisinin altına sarkması (px)
@@ -134,8 +135,10 @@ def tooth_row(dist, teeth):
     return length, bulge, gap
 
 
-SHAPES = {"neutral": (0, 0.0, 1.0), "round": (100, 0.23, 1.12), "wide": (200, -0.12, 0.9)}   # ad: (kimlik ofseti, yatay daralma, aralık çarpanı)
-shape_win = 1 - smoothstep(m_rho, 0.30, 0.85)
+SHAPES = {"neutral": (0, 0.0, 1.0), "round": (100, 0.21, 1.12), "wide": (200, -0.055, 0.9)}   # ad: (kimlik ofseti, yatay daralma, aralık çarpanı)
+# Şekil penceresi dudakların tamamında (köşeler dahil) tamdır; maske kenarından önce ve çeneye inmeden sıfırlanır.
+# Böylece yuvarlak karede ağız köşeleri gerçekten içe (~%15), yayvan karede dışa (~%5) gider.
+shape_win = (1 - smoothstep(m_rho, 0.70, 0.87)) * (1 - smoothstep(yy - line[np.clip(xx.astype(int), 0, W - 1)], 38.0, 95.0))
 
 
 def reshape(img, k):
@@ -145,7 +148,7 @@ def reshape(img, k):
     return cv2.remap(img, (M_CX + (xx - M_CX) * (1 + k * shape_win)).astype(np.float32), yy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
 
-SMILE_OFFSET, SMILE_LIFT, SMILE_K = 300, 7.5, -0.09                   # gülümseme: ağız köşeleri yukarı (px) ve hafifçe dışa
+SMILE_OFFSET, SMILE_LIFT, SMILE_K = 300, 4.5, -0.03                   # gülümseme: ağız köşeleri yukarı (px) ve hafifçe dışa
 
 
 def mouth_frame(gap, k=0.0, lift=0.0):
@@ -153,7 +156,7 @@ def mouth_frame(gap, k=0.0, lift=0.0):
     rgb, alpha = mouth_open(gap)
     if lift:
         corner = np.exp(-0.5 * ((np.abs(xx - mcx) - mhw) / 34) ** 2) * np.exp(-0.5 * ((yy - line[np.clip(xx.astype(int), 0, W - 1)]) / 30) ** 2)
-        map_y = (yy + lift * corner * mouth_win).astype(np.float32)
+        map_y = (yy + lift * corner * shape_win).astype(np.float32)     # köşede pencere tam: kalkış gerçekten görünür
         rgb = cv2.remap(rgb, xx, map_y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
         alpha = cv2.remap(alpha, xx, map_y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     rgb, alpha = np.clip(reshape(rgb, k), 0, 255), np.clip(reshape(alpha, k), 0, 1)
@@ -214,7 +217,7 @@ def mouth_open(gap):
         tl = np.clip(0.24 * g - 3.0, 0, 7.5) * l_len * np.clip(1 - np.abs(t / 0.62) ** 3, 0, 1)
         a_low = np.nan_to_num(smoothstep(yy - (yl - tl), -0.6, 0.9) * (tl > 0.5)) * 0.85
         low_tone = 0.5 * side * l_bulge * l_gap * (0.82 + 0.18 * smoothstep(np.nan_to_num(yy - (yl - tl)), 0, 3))
-        interior = over(np.broadcast_to(TOOTH, interior.shape) * low_tone[..., None], a_low, interior)
+        interior = over(TOOTH * low_tone[..., None] ** TOOTH_WARMTH, a_low, interior)
         # üst dişler: kesici kenar sabittir (dudak çizgisinin biraz altı), köşelere doğru yükselir ve kaybolur
         u_len, u_bulge, u_gap = tooth_row(dist, UPPER_TEETH)
         arc = np.clip(1 - np.abs(t / 1.02) ** 2.6, 0, 1)
@@ -224,7 +227,7 @@ def mouth_open(gap):
         lip_shadow = 0.46 + 0.36 * smoothstep(np.nan_to_num(yy - yu), 0.0, 8.0)             # üst dudağın dişlere düşen gölgesi
         tip = 1 - 0.07 * smoothstep(yy, y_edge - 2.5, y_edge)                                # kesici kenarda hafif saydamlık
         up_tone = side * u_bulge * u_gap * lip_shadow * tip
-        interior = over(np.broadcast_to(TOOTH, interior.shape) * up_tone[..., None], a_up, interior)
+        interior = over(TOOTH * up_tone[..., None] ** TOOTH_WARMTH, a_up, interior)
     interior = cv2.GaussianBlur(np.nan_to_num(interior), (0, 0), 0.7)
     return over(interior, inside, warped), np.maximum(alpha, inside)
 

@@ -119,7 +119,7 @@ OPENAI_REALTIME_MODEL=gpt-realtime-2.1
 
 `.env.local` Git tarafından yok sayılır. Anahtarı `VITE_` önekiyle tanımlamayın, React koduna veya sohbete yapıştırmayın. API kullanımı OpenAI hesabınıza ücretlendirilir. Anahtar ve model erişimi yoksa arayüz bağlantı hatasını gösterir; yerel deneme kullanılmaya devam eder.
 
-Geliştirme ve `npm run preview`, SDP bağlantısını sunucudaki `/api/realtime/session` aracılığıyla kurar. Kalıcı anahtar tarayıcıya gönderilmez. Ses WebRTC ile doğrudan OpenAI'ye gider; sunucu yanıtı `marin` sesiyle gelir. Varsayılan mikrofon transkripsiyonu `gpt-4o-mini-transcribe`, konuşma dili Türkçedir. Diğer sitelerden oturum açma istekleri reddedilir. Statik `dist/` dosyalarını tek başına yayınlamak canlı bağlantıyı çalıştırmaz; dışarıya açılacak bir sürüm için kimlik doğrulamalı bir sunucu gerekir.
+Geliştirme ve `npm run preview`, SDP bağlantısını sunucudaki `/api/realtime/session` aracılığıyla kurar. Kalıcı anahtar tarayıcıya gönderilmez. Ses WebRTC ile doğrudan OpenAI'ye gider; sunucu yanıtı `ash` sesiyle gelir. Varsayılan mikrofon transkripsiyonu `gpt-4o-mini-transcribe`, konuşma dili Türkçedir. Diğer sitelerden oturum açma istekleri reddedilir. Statik `dist/` dosyalarını tek başına yayınlamak canlı bağlantıyı çalıştırmaz; dışarıya açılacak bir sürüm için kimlik doğrulamalı bir sunucu gerekir.
 
 Uygulama: [OpenAI Docs — WebRTC](https://developers.openai.com/api/docs/guides/voice-webrtc?api=realtime), [Realtime konuşmaları](https://developers.openai.com/api/docs/guides/realtime-conversations).
 
@@ -185,12 +185,13 @@ Kaynaklar: [Google Cloud başlangıç](https://docs.cloud.google.com/gemini-ente
 - **1122 × 1117 px** sabit tuval; portre `inputs/portrait.png` dosyasından gelir. Tuval saydamdır, stüdyo zeminini sahne (CSS) verir.
 - Portre önce katmanlara ayrılır (`avatar_rig/layers/`), ağız ve göz kareleri bu katmanlardan üretilir (`npm run assets`).
 - Baş ve gövde ayrı katmandır; baş boyun ekseninde hafifçe oynar ve döner (nefes, salınım, konuşurken vurgu, dinlerken onaylama, söze girmeden kısa nefes).
-- **5 ana + 7 ara ağız** açıklığı, her biri **nötr / yuvarlak (o, u) / yayvan (e, i)** şekliyle, artı her açıklığın **gülümseyen** hâli (dinlerken ve konuşurken hafifçe karışır): 46 katman, x381/y575, **363 × 300 px** ortak maske. Kareler arasında sıçranmaz; komşu kareler ağırlıklı karıştırılır.
+- **5 ana + 7 ara ağız** açıklığı, her biri **nötr / yuvarlak (o, u) / yayvan (e, i)** şekliyle, artı her açıklığın **gülümseyen** hâli: 46 katman, x381/y575, **363 × 300 px** ortak maske. Yuvarlak karede ağız köşeleri içe (~%13), yayvan karede dışa (~%4) gider; dişler doğal fildişi tonundadır. Kareler arasında sıçranmaz; komşu kareler ağırlıklı karıştırılır.
+- Gülümseme konuşmayla değişir: cümle içinde hafif, duraklarda ve cümle sonunda belirgin; söz bitince yavaşça söner, dinlerken yumuşak ifade kalır.
 - **10 göz** katmanı (kırpma, üç büyük ve üç küçük bakış): x415/y396, **295 × 69 px**; kırpma 2,6–5,2 saniyede bir, küçük bakış sıçramaları 2–5 saniyede bir, büyük bakış 16–24 saniyede bir.
 - **Kaş** katmanı (nötr / kalkık): vurguda kısa süre kalkar, düşünürken hafif kalkık durur.
 - Her anda tek ağız ve tek göz katmanı çizilir; üretim sırasında uygulama çizimi kayıpsız kareyle karşılaştırılır (maskelerde en fazla 2/255 fark).
 - Türkçe metin seslendirmesi, kelime sınırları ve tahmini harf süreleriyle eşlenir. Ara kareler harf süresine sığar; sesin arkasında animasyon kuyruğu oluşmaz.
-- Canlı ses ve ses kaydında ağız, sesin frekans içeriğinden sürülür (`web/src/avatar/spectral.ts`): açıklık, yuvarlak/yayvan şekil ve m/b/p kapanışları. Ses, ağız gecikmesini karşılamak için 90 ms geç çalınır. Fonem tanıma veya konuşmayı yazıya çevirme değildir; `node --experimental-strip-types scripts/lipsync-eval.mjs` ile ölçülür.
+- Canlı ses ve ses kaydında ağız, sesin frekans içeriğinden sürülür (`web/src/avatar/spectral.ts`): açıklık, yuvarlak/yayvan şekil ve m/b/p kapanışları. Şekil ağırlıkları avatarın sesinin (`ash`) iki kaynağından öğrenilir (yazılı sohbet ve canlı konuşma; `avatar_rig/scripts/fit_shape.py`, canlı ses örnekleri `avatar_rig/calib_live/`). Ses, ağız gecikmesini karşılamak için 90 ms geç çalınır. Fonem tanıma veya konuşmayı yazıya çevirme değildir; `node --experimental-strip-types scripts/lipsync-eval.mjs` ile ölçülür.
 - Azaltılmış hareket tercihi gözleri nötr tutar, baş hareketini ve nefesi kapatır.
 
 ## Dosyalar
@@ -238,6 +239,7 @@ web/src/avatar/spectral.ts        Sesin frekans içeriğinden ağız açıklığ
 web/src/avatar/head.ts            Baş hareketi ve nefes
 scripts/lipsync-eval.mjs          Ağız sürücüsünü kayıtlı cümlelerle ölçer (API çağrısı yok)
 avatar_rig/scripts/               Portreyi katmanlara ayırma ve ağız/göz karelerini üretme
+avatar_rig/calib_live/            Canlı konuşma sesinden (ash) dudak şekli kalibrasyon örnekleri ve kelime zamanları
 web/tests/                        Avatar zamanlaması, mikrofon yaşam döngüsü ve istemci testleri
 scripts/browser-qa.mjs            Arayüz, gerçek medya API'leri ve piksel kontrolü
 backend/tests/                    Sunucu, anahtar/origin sınırları, RAG ve Synthesia worker testleri

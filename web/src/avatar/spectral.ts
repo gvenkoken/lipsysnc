@@ -1,9 +1,10 @@
 // Sesten ağız şekli: genlik yerine sesin frekans içeriği okunur.
 //  - Açıklık : 250–1000 Hz ağırlık merkezi (a yüksek, i/u düşük) × ses seviyesindeki düşüş (m, b, p'de dudak kapanır)
 //  - Şekil   : 150–4000 Hz arası 12 bandın enerji dağılımından, kayıtlı cümlelerden öğrenilmiş ağırlıklarla
-//              (o/ö/u/ü yuvarlak, e/i yayvan; avatar_rig/scripts/fit_shape.py)
+//              (o/ö/u/ü yuvarlak, e/i yayvan; avatar_rig/scripts/fit_shape.py). Ağırlıklar avatarın sesinin
+//              (`ash`) iki kaynağından öğrenilir: yazılı sohbet (TTS) ve canlı konuşma (WebRTC).
 //  - Tiz baskın sesler (s, ş, ç): dişler kapalıya yakın, hafif yayvan
-// Eşikler `ash` sesiyle üretilmiş 30 Türkçe cümleden ölçülmüştür (scripts/lipsync-eval.mjs ile yeniden sınanır).
+// Eşikler `ash` sesiyle üretilmiş 30 Türkçe cümleden ve aynı sesin canlı kayıtlarından ölçülmüştür (scripts/lipsync-eval.mjs ile yeniden sınanır).
 
 export type MouthTarget = { open: number; shape: number };   // open 0…1; shape −1 yuvarlak … +1 yayvan
 export type Bands = { c1: number; shape: number; high: number };
@@ -11,9 +12,9 @@ export type Bands = { c1: number; shape: number; high: number };
 // Öğrenilmiş şekil sınıflandırıcısı: satırlar yuvarlak, nötr, yayvan; son sütun sabit terim
 const SHAPE_EDGES = [150, 300, 450, 600, 800, 1000, 1250, 1500, 1800, 2200, 2700, 3300, 4000];
 const SHAPE_WEIGHTS = [
-  [-0.24, 0.563, -0.153, -0.295, 0.309, 0.123, -0.005, 0.016, -0.225, -0.169, 0.159, -0.084, -0.042],
-  [0.124, -0.277, -0.001, 0.17, -0.01, 0.3, 0.282, -0.286, -0.344, -0.156, 0.156, 0.041, 0.041],
-  [0.116, -0.286, 0.154, 0.125, -0.299, -0.423, -0.277, 0.27, 0.569, 0.325, -0.316, 0.042, 0.001],
+  [-0.163, 0.525, -0.211, -0.196, 0.272, 0.086, -0.053, -0.07, -0.106, -0.298, 0.332, -0.116, -0.126],
+  [0.033, -0.357, 0.107, 0.1, 0.014, 0.29, 0.342, -0.176, -0.347, -0.064, 0.016, 0.041, 0.338],
+  [0.131, -0.167, 0.104, 0.096, -0.286, -0.376, -0.289, 0.246, 0.453, 0.361, -0.347, 0.074, -0.212],
 ];
 const SHAPE_GAIN = 3;
 
@@ -45,17 +46,18 @@ export const SILENCE_RMS = 0.008;
 /** Tek bir an için hedef ağız. relative: seviyenin son ~2 sn tepesine oranı; dip: son hecenin tepesine oranı. */
 export function target(b: Bands, rms: number, relative: number, dip = 1): MouthTarget {
   if (rms < SILENCE_RMS) return { open: 0, shape: 0 };
-  const vowel = clamp((b.c1 - 340) / (515 - 340));
-  // Seviye düşüşü dudak kapanışıdır: genel düşüş + hece içindeki ani çukur (m, b, p; ünsüz geçişleri)
-  const gate = smoothstep(relative, 0.22, 0.6) * (0.12 + 0.88 * smoothstep(dip, 0.3, 0.75));
-  let open = (0.24 + 0.76 * vowel) * gate;
+  const vowel = clamp((b.c1 - 300) / (480 - 300));
+  // Seviye düşüşü dudak kapanışıdır: hece içindeki ani çukur (m, b, p; ünsüz geçişleri) ağzı kapatır.
+  // Genel seviye yalnızca çok kısık seste kısar: vurgusuz heceler de açılır (yoksa ağız yarı kapalı mırıldanır).
+  const gate = smoothstep(relative, 0.08, 0.3) * smoothstep(dip, 0.46, 0.9);
+  let open = (0.3 + 0.7 * vowel) * gate;
   let shape = b.shape * (1 - smoothstep(b.c1, 470, 530) * (b.shape < 0 ? 1 : 0.8));   // geniş açılan "a" nötrdür
   const hiss = smoothstep(b.high, 0.25, 0.6);
-  open += (0.2 - open) * hiss; shape += (0.6 - shape) * hiss;
+  open += (0.32 - open) * hiss; shape += (0.6 - shape) * hiss;
   return { open: clamp(open), shape: clamp(shape, -1, 1) };
 }
 
-/** Zaman içinde yumuşatma: açılış hızlı, kapanış biraz daha yavaş; şekil daha ağır değişir. */
+/** Zaman içinde yumuşatma: açılış hızlı, kapanış biraz daha yavaş; şekil ünlüyü kaçırmayacak kadar çabuk değişir. */
 export class MouthDynamics {
   private peak = 0; private local = 0;
   open = 0; shape = 0;
@@ -63,14 +65,14 @@ export class MouthDynamics {
   step(b: Bands, rms: number, dtMs: number): MouthTarget {
     const dt = clamp(dtMs, 1, 100);
     this.peak = Math.max(rms, this.peak * Math.exp(-dt / 1800));    // yakın geçmişin tepe seviyesi (~2 sn)
-    this.local = Math.max(rms, this.local * Math.exp(-dt / 220));   // son hecenin tepesi
+    this.local = Math.max(rms, this.local * Math.exp(-dt / 180));   // son hecenin tepesi
     const goal = target(b, rms, rms / Math.max(this.peak, 0.02), rms / Math.max(this.local, 0.02));
     // Açılış hızlı; hece içi küçük dalgalanmalar yavaş izlenir (ağız titremez), ama ses gerçekten kesilince dudaklar çabuk kapanır
-    const rate = goal.open > this.open ? 50 : goal.open < 0.22 ? 50 : 150;   // ms
+    const rate = goal.open > this.open ? 28 : goal.open < 0.3 ? 28 : 80;   // ms
     this.open += (goal.open - this.open) * (1 - Math.exp(-dt / rate));
     // Ağız kapalıyken şekil taşınmaz; açıldıkça yeni sesin şekline yaklaşır
     const shapeGoal = goal.open > 0.05 ? goal.shape : 0;
-    this.shape += (shapeGoal - this.shape) * (1 - Math.exp(-dt / 85));
+    this.shape += (shapeGoal - this.shape) * (1 - Math.exp(-dt / 45));
     return { open: this.open, shape: this.shape };
   }
 }
