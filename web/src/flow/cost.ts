@@ -55,7 +55,31 @@ export const RATES: Record<Exclude<Role, 'avatar'>, Record<string, Rate>> = {
  *  Synthesia yalnızca avatarı yayınlar; STT, LLM ve TTS seçilen sağlayıcılardan ayrıca eklenir. */
 const REALTIME_RATE: Rate = { perMinute: REALTIME, basis: 'gpt-realtime-2.1: $32 giriş / $64 çıkış (1M ses tokenı); STT, LLM ve TTS tek serviste', verified: true };
 
-export const AVATAR_RATES: Record<Mode, { label: string; rate: Rate }[]> = {
+/** Musetalk GPU kapasitesi. Bir T4 aynı anda tek oturum yayınlar ve sunucu dakikalık kiralanamaz: açık kaldığı her saat,
+ *  boş beklese de faturalanır. Bu yüzden maliyeti konuşma dakikası değil, en yoğun anda gereken sunucu sayısı belirler. */
+export const GPU = {
+  hourly: .615,        // Azure NC4as_T4_v3, kullandıkça öde (Azure Retail Prices API, Italy North, Linux)
+  diskMonthly: 9.6,    // 128 GB disk; sunucu kapalıyken de ödenir
+  sessions: 1,         // bir GPU'nun aynı anda yayınlayabildiği oturum
+  openHours: 22 * 8,   // sunucular ayda 22 iş günü, günde 8 saat açık; kullanım bu saatlere yayılır
+  peak: 3,             // en yoğun andaki eş zamanlı oturum ÷ mesai ortalaması
+} as const;
+/** Aylık konuşma dakikası için gereken sunucu sayısı ve tutarı. Hiç kullanım olmasa da en az bir sunucu açıktır. */
+export function gpuPlan(totalMinutes: number) {
+  const average = totalMinutes / (GPU.openHours * 60);
+  const servers = Math.max(1, Math.ceil(average * GPU.peak / GPU.sessions));
+  return { average, servers, monthly: servers * (GPU.openHours * GPU.hourly + GPU.diskMonthly) };
+}
+const decimal = (value: number, digits = 1) => value.toLocaleString('tr-TR', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const gpuRate = (totalMinutes: number): Rate => {
+  const plan = gpuPlan(totalMinutes);
+  return {
+    perMinute: totalMinutes > 0 ? plan.monthly / totalMinutes : 0, verified: false,
+    basis: `${plan.servers.toLocaleString('tr-TR')} sunucu × (${GPU.openHours} saat × $${decimal(GPU.hourly, 3)} + $${decimal(GPU.diskMonthly, 2)} disk). Azure NC4as_T4_v3; T4 başına ${GPU.sessions} oturum. Mesai içinde ortalama ${decimal(plan.average)} eş zamanlı oturum, en yoğun an bunun ${GPU.peak} katı varsayıldı`,
+  };
+};
+
+export const AVATAR_RATES: Record<Mode, { label: string; rate: Rate | ((totalMinutes: number) => Rate) }[]> = {
   video: [{ label: 'Avatar', rate: { perMinute: 0, basis: 'Tarayıcıda çizilir; servis ücreti yok', verified: true } }],
   synthesia: [
     { label: 'Synthesia', rate: { perMinute: .1, basis: 'Interactive Avatar API: $0,10 / konuşma dk (yalnızca avatar; STT, LLM, TTS ayrı)', verified: true } },
@@ -67,10 +91,9 @@ export const AVATAR_RATES: Record<Mode, { label: string; rate: Rate }[]> = {
     { label: 'Gemini avatar görüntüsü', rate: { perMinute: perSpeak(6192 * 60 / 1e6), basis: 'Video çıkışı: $1 / 1M token, 6.192 token/sn; yalnızca avatar konuşurken', verified: false } },
   ],
   local: [{ label: 'Avatar', rate: { perMinute: 0, basis: 'Tarayıcıda çizilir; servis ücreti yok', verified: true } }],
-  // Kendi GPU sunucumuz: T4 başına aynı anda 1 oturum; yanıt sesi OpenAI Realtime'dan gelir (ayrı kalem).
-  // Sunucunun yalnızca oturum süresince açık olduğu varsayılır;
-  // 7/24 açık tek sunucu ayda ≈ $449 + disk ≈ $9,6 tutar (Azure Retail Prices API, Italy North, Linux).
-  musetalk: [{ label: 'Musetalk GPU sunucusu', rate: { perMinute: .615 / 60, basis: 'Azure NC4as_T4_v3: $0,615 / saat; T4 başına 1 oturum, sunucu yalnızca oturumda açık varsayıldı', verified: false } }],
+  // Kendi GPU sunucumuz: tutar kullanım hacmine göre gereken sunucu sayısından çıkar (gpuPlan);
+  // yanıt sesi OpenAI Realtime'dan gelir (ayrı kalem). 7/24 açık tek sunucu ayda ≈ $449 + disk tutar.
+  musetalk: [{ label: 'Musetalk GPU sunucusu', rate: gpuRate }],
 };
 
 export type CostPart = { key: string; role: Role; label: string; perMinute: number; monthly: number; basis: string; verified: boolean };
@@ -86,7 +109,7 @@ export function parseUsage(raw: string | null): Usage {
 /** Seçili akışın aylık maliyeti: kullanıcı × kişi başı dakika × (kalemlerin dakika ücreti toplamı). */
 export function estimate(mode: Mode, choices: Choices, usage: Usage): Estimate {
   const totalMinutes = usage.minutes * usage.users;
-  const rows: { key: string; role: Role; label: string; rate: Rate }[] = AVATAR_RATES[mode].map((item, index) => ({ key: `avatar-${index}`, role: 'avatar', label: item.label, rate: item.rate }));
+  const rows: { key: string; role: Role; label: string; rate: Rate }[] = AVATAR_RATES[mode].map((item, index) => ({ key: `avatar-${index}`, role: 'avatar', label: item.label, rate: typeof item.rate === 'function' ? item.rate(totalMinutes) : item.rate }));
   if (!isIntegrated(mode) && choices.llm === REALTIME_VALUE) rows.push({ key: 'realtime', role: 'llm', label: 'OpenAI Realtime', rate: REALTIME_RATE });
   else if (!isIntegrated(mode)) for (const role of ['stt', 'llm', 'tts'] as const) {
     const options = optionsFor(role, mode), option = options.find(item => item.value === choices[role] && item.value !== REALTIME_VALUE) ?? options.find(item => item.value !== REALTIME_VALUE)!;

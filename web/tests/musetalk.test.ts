@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { floatToPcm16, liveUrl, type MuseTalkClient, type UtteranceEvent } from '../src/musetalk/client.ts';
 import { MuseTalkVoice, SpeechGate } from '../src/musetalk/voice.ts';
 import { applyChoice, chatReady, choicesFor, DEFAULT_STATE, parseState, selection } from '../src/flow/flow.ts';
-import { estimate, DEFAULT_USAGE } from '../src/flow/cost.ts';
+import { estimate, gpuPlan, DEFAULT_USAGE } from '../src/flow/cost.ts';
 
 /** Sunucu yerine geçen istemci: gönderilenleri kaydeder, akış zamanını elle ilerletir. */
 class FakeClient {
@@ -137,6 +137,9 @@ test('Musetalk panoda OpenAI Realtime ile çalışır; maliyet GPU sunucusu + Re
   assert.deepEqual(parseState('{"video":{"stt":"azure","llm":"openai","tts":"openai"}}').musetalk, DEFAULT_STATE.musetalk, 'eski kayıtta Musetalk varsayılanla açılır');
   const cost = estimate('musetalk', DEFAULT_STATE.musetalk, DEFAULT_USAGE);
   assert.deepEqual(cost.parts.map(part => part.label), ['Musetalk GPU sunucusu', 'OpenAI Realtime']);
-  assert.ok(Math.abs(cost.parts[0].perMinute - .615 / 60) < 1e-9);
+  // GPU dakikalık kiralanmaz: 30.000 dk ÷ 176 saat = ortalama 2,84 eş zamanlı oturum → en yoğun an için 9 sunucu
+  assert.deepEqual([gpuPlan(30000).servers, gpuPlan(0).servers, gpuPlan(6e6).servers], [9, 1, 1705]);
+  assert.ok(Math.abs(cost.parts[0].monthly - 9 * (176 * .615 + 9.6)) < 1e-6);
+  assert.match(cost.parts[0].basis, /^9 sunucu × \(176 saat × \$0,615 \+ \$9,60 disk\)/);
   assert.equal(cost.parts[1].perMinute, estimate('local', DEFAULT_STATE.local, DEFAULT_USAGE).parts[1].perMinute, 'Çizim avatarla aynı Realtime kalemi');
 });

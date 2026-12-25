@@ -122,7 +122,13 @@ Kaynak: Azure Retail Prices API, Italy North, Linux.
 | 128 GB StandardSSD (E10) OS diski | ≈ $9.6/ay (VM kapalıyken de ödenir) |
 | Statik genel IP | Ayrıca ücretlenir (VM kapalıyken de) |
 
-Oturum başına maliyet ≈ GPU saat ücreti; T4 başına 1 oturum varsayımıyla.
+Bir T4 aynı anda tek oturum yayınlar ve sunucu dakikalık kiralanamaz; açık kaldığı her saat, boş beklese de ödenir. Bu yüzden akış panosu GPU kalemini konuşma dakikasından değil, en yoğun anda gereken sunucu sayısından hesaplar (`web/src/flow/cost.ts`, `gpuPlan`):
+
+- Kullanım ayda 22 iş günü × 8 saat = 176 saate yayılır; sunucular yalnızca bu saatlerde açıktır.
+- Ortalama eş zamanlı oturum = aylık konuşma dakikası ÷ (176 × 60). En yoğun an bunun 3 katı sayılır; sunucu sayısı yukarı yuvarlanır, en az 1.
+- Aylık tutar = sunucu × (176 saat × $0.615 + $9.6 disk).
+
+Örnek: 1.000 kullanıcı × 30 dk = 30.000 dk → ortalama 2,8 oturum → 9 sunucu → ≈ $1.061/ay. Mesai saatleri ve yoğunluk katsayısı varsayımdır; gerçek kullanım verisiyle güncellenmeli.
 
 ## Entegrasyondan önce yapılacaklar
 
