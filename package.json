@@ -14,6 +14,7 @@
     "build": "npm run build -w web && npm run typecheck -w backend",
     "test": "npm test -w backend && npm test -w web",
     "test:browser": "node scripts/browser-qa.mjs && node scripts/synthesia-browser-qa.mjs && node scripts/gemini-browser-qa.mjs",
+    "avatar-kit": "node scripts/avatar-kit.mjs",
     "assets": "cd avatar_rig/scripts && ..\\..\\viseme_analysis\\.venv\\Scripts\\python a01_analyze.py && ..\\..\\viseme_analysis\\.venv\\Scripts\\python a02_matte.py && ..\\..\\viseme_analysis\\.venv\\Scripts\\python a03_regions.py && ..\\..\\viseme_analysis\\.venv\\Scripts\\python a04_layers.py && ..\\..\\viseme_analysis\\.venv\\Scripts\\python a06_rig.py"
   }
 }

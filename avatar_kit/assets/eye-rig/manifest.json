@@ -1,0 +1,125 @@
+{
+  "version": 4,
+  "canvas": {
+    "width": 1122,
+    "height": 1117
+  },
+  "crop": {
+    "x": 415,
+    "y": 396,
+    "width": 295,
+    "height": 69
+  },
+  "brows": {
+    "crop": {
+      "x": 354,
+      "y": 333,
+      "width": 413,
+      "height": 134
+    },
+    "frames": [
+      {
+        "id": 1,
+        "file": "brows-01.webp",
+        "width": 413,
+        "height": 134
+      },
+      {
+        "id": 2,
+        "file": "brows-02.webp",
+        "width": 413,
+        "height": 134
+      }
+    ],
+    "raisePx": 4.5
+  },
+  "source": "inputs/portrait.png (avatar_rig/scripts/a06_rig.py)",
+  "frames": [
+    {
+      "id": 1,
+      "file": "eyes-01.webp",
+      "width": 295,
+      "height": 69,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 0
+    },
+    {
+      "id": 2,
+      "file": "eyes-02.webp",
+      "width": 295,
+      "height": 69,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 3951
+    },
+    {
+      "id": 3,
+      "file": "eyes-03.webp",
+      "width": 295,
+      "height": 69,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 4751
+    },
+    {
+      "id": 4,
+      "file": "eyes-04.webp",
+      "width": 295,
+      "height": 69,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 5143
+    },
+    {
+      "id": 5,
+      "file": "eyes-05.webp",
+      "width": 295,
+      "height": 69,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 3002
+    },
+    {
+      "id": 6,
+      "file": "eyes-06.webp",
+      "width": 295,
+      "height": 69,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 3019
+    },
+    {
+      "id": 7,
+      "file": "eyes-07.webp",
+      "width": 295,
+      "height": 69,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 3021
+    },
+    {
+      "id": 8,
+      "file": "eyes-08.webp",
+      "width": 295,
+      "height": 69,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 2880
+    },
+    {
+      "id": 9,
+      "file": "eyes-09.webp",
+      "width": 295,
+      "height": 69,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 2887
+    },
+    {
+      "id": 10,
+      "file": "eyes-10.webp",
+      "width": 295,
+      "height": 69,
+      "outsideMaskChangedPixels": 0,
+      "insideChangedPixels": 2920
+    }
+  ],
+  "timing": {
+    "blinkMinMs": 2600,
+    "blinkMaxMs": 5200,
+    "gazeMinMs": 3500,
+    "gazeMaxMs": 8000
+  }
+}

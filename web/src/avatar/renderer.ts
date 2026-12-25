@@ -15,7 +15,7 @@ export type MouthManifest = {
 export type EyeManifest = { version: number; canvas: { width: number; height: number }; crop: Crop; frames: Sprite[]; brows: { crop: Crop; frames: Sprite[] } };
 /** Yüzün o anki görünümü: karıştırılacak ağız ve göz kareleri (ağırlıkları toplamı 1), kaş kaldırma 0…1. */
 export type Face = { mouth: readonly (readonly [number, number])[]; eyes: readonly (readonly [number, number])[]; brow: number };
-const image = async (file: string, path = ASSET_PATH) => { const i = new Image(); i.src = path + file; await i.decode(); return i; };
+const image = async (file: string, path: string) => { const i = new Image(); i.src = path + file; await i.decode(); return i; };
 const BREATH = 0.0045;                                         // nefeste gövdenin dikey büyümesi
 const YAW_STRIPS = 24, YAW_HALF_WIDTH = 300;
 const PITCH_STRIPS = 28, PITCH_CENTRE = 450, PITCH_HALF_HEIGHT = 400;   // yüz ortası (göz–burun hizası) ve etki yarı yüksekliği (tuval pikseli)
@@ -23,11 +23,12 @@ const PITCH_STRIPS = 28, PITCH_CENTRE = 450, PITCH_HALF_HEIGHT = 400;   // yüz 
 // Gövde sabit katmandır; baş (taban + ağız + göz + kaş) ayrı kurulur ve boyun ekseninde hafifçe oynatılır.
 // Zemin saydamdır: arka planı sahne (CSS) verir.
 export class MouthRenderer {
-  static async load() {
-    const response = await fetch(ASSET_PATH + 'manifest.json');
+  /** mouthPath, eyePath: katman klasörlerinin adresi (sonu '/' ile biter). */
+  static async load(mouthPath = ASSET_PATH, eyePath = EYE_ASSET_PATH) {
+    const response = await fetch(mouthPath + 'manifest.json');
     if (!response.ok) throw new Error('Ağız katmanları bulunamadı.');
     const manifest = await response.json() as MouthManifest;
-    const eyesResponse = await fetch(EYE_ASSET_PATH + 'manifest.json');
+    const eyesResponse = await fetch(eyePath + 'manifest.json');
     if (!eyesResponse.ok) throw new Error('Göz katmanları bulunamadı.');
     const eyes = await eyesResponse.json() as EyeManifest;
     if (manifest.version !== 5 || !manifest.body || !manifest.head || !manifest.pivot || eyes.brows?.frames.length !== 2) throw new Error('Avatar katmanları eski sürümde; yeniden üretin.');
@@ -35,7 +36,7 @@ export class MouthRenderer {
     if (ids.size !== manifest.frames.length || MOUTH_POSES.some(pose => !ids.has(pose.id)) || manifest.openingOrder?.join(',') !== MOUTH_POSES.map(pose => pose.id).join(',')) throw new Error('Ana ve ara ağız katmanları eksik veya sıraları farklı.');
     if (eyes.frames.length !== 10 || eyes.canvas.width !== manifest.canvas.width || eyes.canvas.height !== manifest.canvas.height) throw new Error('Göz katmanları baş ile eşleşmiyor.');
     const all = (frames: Sprite[], path: string) => Promise.all(frames.map(f => image(f.file, path)));
-    const [body, head, layers, eyeLayers, browLayers] = await Promise.all([image(manifest.body), image(manifest.head), all(manifest.frames, ASSET_PATH), all(eyes.frames, EYE_ASSET_PATH), all(eyes.brows.frames, EYE_ASSET_PATH)]);
+    const [body, head, layers, eyeLayers, browLayers] = await Promise.all([image(manifest.body, mouthPath), image(manifest.head, mouthPath), all(manifest.frames, mouthPath), all(eyes.frames, eyePath), all(eyes.brows.frames, eyePath)]);
     for (const picture of [body, head]) if (picture.width !== manifest.canvas.width || picture.height !== manifest.canvas.height) throw new Error('Baş ve gövde ölçüleri eşleşmiyor.');
     if (layers.some(layer => layer.width !== manifest.crop.width || layer.height !== manifest.crop.height)) throw new Error('Ağız katmanlarının ölçüsü eşleşmiyor.');
     if (eyeLayers.some(layer => layer.width !== eyes.crop.width || layer.height !== eyes.crop.height)) throw new Error('Göz katmanlarının ölçüsü farklı.');

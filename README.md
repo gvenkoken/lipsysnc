@@ -13,6 +13,7 @@ lipsysnc/
   scripts/                  Tarayıcı QA betikleri, varlık hazırlama, birlikte başlatma (dev.mjs)
   viseme_analysis/          Video avatar varlıklarını üreten analiz hattı
   avatar_rig/               Özel avatar: portreyi katmanlara ayırma ve ağız/göz karelerini üretme
+  avatar_kit/               Çizim avatarının başka projeye taşınabilir kopyası (npm run avatar-kit ile yenilenir)
   artifacts/                QA raporları ve ekran görüntüleri (Git dışında)
 ```
 
@@ -199,7 +200,8 @@ Kaynaklar: [Google Cloud başlangıç](https://docs.cloud.google.com/gemini-ente
 ```text
 web/src/App.tsx                   Sohbet penceresi, ayarlar ve mesaj akışı
 web/src/style.css                 Boş sayfa ve duyarlı sohbet arayüzü
-web/src/avatar/Avatar.tsx         Avatar canvas'ı ve göz hareketleri
+web/src/avatar/Avatar.tsx         Avatar canvas'ı (React sarmalayıcısı)
+web/src/avatar/stage.ts           Çizim döngüsü: ağız, göz, baş ve gülümsemeyi her karede birleştirir
 web/src/avatar/renderer.ts        Sabit base + ağız + göz çizimi
 web/src/avatar/poses.ts           On iki ağız pozu ve ara geçişler
 web/src/avatar/speech.ts          Yerel Türkçe TTS ve metin eşlemesi
@@ -237,6 +239,8 @@ web/public/mouth-rig/             Gövde, baş, 46 ağız katmanı (12 açıklı
 web/public/eye-rig/               On göz katmanı, iki kaş katmanı ve manifest
 web/src/avatar/spectral.ts        Sesin frekans içeriğinden ağız açıklığı ve şekli
 web/src/avatar/head.ts            Baş hareketi ve nefes
+avatar_kit/                       Çizim avatarının taşınabilir paketi: kaynak kopyası, katmanlar ve kullanım kılavuzu (avatar_kit/README.md)
+scripts/avatar-kit.mjs            avatar_kit/ klasörünü web kaynaklarından yeniler
 scripts/lipsync-eval.mjs          Ağız sürücüsünü kayıtlı cümlelerle ölçer (API çağrısı yok)
 avatar_rig/scripts/               Portreyi katmanlara ayırma ve ağız/göz karelerini üretme
 avatar_rig/calib_live/            Canlı konuşma sesinden (ash) dudak şekli kalibrasyon örnekleri ve kelime zamanları
