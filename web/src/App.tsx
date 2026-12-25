@@ -166,7 +166,7 @@ export default function App() {
   // Sohbet kapanınca canlı avatar (Synthesia / Gemini) oturumları açık kalır: mikrofon ve ses kapanır, avatar hazır bekler.
   const close = () => {
     if (autoLive) { quiet(); setMicMuted(true); }
-    else { conversation.stop(); stopSpeech(); if (museTalk) { setMicMuted(true); queuedText.current = ''; } }
+    else { conversation.stop(); stopSpeech(); queuedText.current = ''; if (museTalk) setMicMuted(true); }
     stopAssistant(); setTextView(false); restoreLauncherFocus.current = true; setOpen(false);
   };
   const openChat = () => { if (ready) setOpen(true); };
@@ -232,6 +232,14 @@ export default function App() {
     // Musetalk: oturum kopmuşsa yeniden kurulur; mesaj bağlanınca gönderilir.
     if (museTalk) { queuedText.current = text; startMuseTalk(false); return; }
     if (settings.mode !== 'local') { setError(`${settings.mode === 'gemini' ? 'Gemini' : 'Synthesia'} ile konuşmak için önce mikrofon düğmesiyle bağlantıyı başlatın.`); return; }
+    // Çizim avatar: yazılan soru canlı oturumu mikrofonsuz kurar (izin istenmez) ve bağlanınca gönderilir.
+    // Web Audio, tıklama sırasında (ağ beklemelerinden önce) açılır.
+    if (keepLive) {
+      queuedText.current = text; setError(''); stopSpeech();
+      void audio.prepare().catch(() => setError('Tarayıcıda ses açılamadı. Sayfayı yenileyip tekrar deneyin.'));
+      void conversation.start({ microphone: false }); return;
+    }
+    // Ücretsiz test (?nolive): canlı oturum kurulmaz, yazılan metin yalnızca seslendirilir.
     setError(''); stopSpeech();
     setMessages(current => [...current, { id: ++nextMessage.current, text }]);
     setInput('');
@@ -269,7 +277,7 @@ export default function App() {
   useEffect(() => { if (open && museTalk && keepLive && liveStatesRef.current.local === 'idle') startMuseTalk(false); }, [open, museTalk]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const text = queuedText.current;
-    if (!museTalk || liveStates.local !== 'connected' || !text) return;
+    if (!(museTalk || settings.mode === 'local') || liveStates.local !== 'connected' || !text) return;
     queuedText.current = '';
     if (sendLive(text)) setInput(current => current.trim() === text ? '' : current);
   }, [liveStates.local]); // eslint-disable-line react-hooks/exhaustive-deps
